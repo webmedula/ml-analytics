@@ -425,6 +425,12 @@ export function marcarAderida(itemId: string, tipo: string, promocaoId: string |
 
 let scanInFlight: Promise<PromocoesResult> | null = null;
 
+/** v64: quem quer agir depois de cada varredura que deu certo (ex.: adesao automatica). */
+const depoisDaVarredura: Array<(r: PromocoesResult) => void> = [];
+export function aoTerminarVarredura(fn: (r: PromocoesResult) => void): void {
+  depoisDaVarredura.push(fn);
+}
+
 export function refreshPromocoes(): Promise<PromocoesResult> {
   if (scanInFlight) return scanInFlight;
   scanInFlight = doScan().finally(() => {
@@ -558,6 +564,15 @@ async function doScan(): Promise<PromocoesResult> {
   };
   persist(result);
   if (apiDisponivel) registrarFotos(result, attrs, idsOk, agora);
+  if (apiDisponivel) {
+    for (const fn of depoisDaVarredura) {
+      try {
+        fn(result);
+      } catch (err: any) {
+        logger.warn('[PROMOCOES] Falha depois da varredura:', err?.message || err);
+      }
+    }
+  }
   logger.info(
     `[PROMOCOES] ${attrs.length} anuncios, ${result.itens.filter((i) => i.situacao === 'proposta').length} proposta(s) abertas, ${erros} erro(s).`,
   );

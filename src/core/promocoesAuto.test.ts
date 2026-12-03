@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest';
+import { escolherAdesoes, janelaDaSimulada, motivoParaPular, recusadasRecentes, REGRAS_PADRAO, registrarSimuladas, validarRegras, type Linha, type RegrasAuto } from './promocoesAuto';
+
+const regras: RegrasAuto = { ...REGRAS_PADRAO, simular: true };
+let n = 0;
+const linha = (o: Partial<Linha>): Linha =>
+  ({
+    itemId: 'MLB1',
+    titulo: 'Farol',
+    tipo: 'SMART',
+    rotulo: 'Co-participacao',
+    nome: null,
+    promocaoId: `P-${++n}`,
+    ofertaId: null,
+    situacao: 'proposta',
+    statusAnuncio: 'active',
+    precoAtual: 100,
+    precoProposto: 90,
+    diferencaPorVenda: 2,
+    semEfeito: false,
+    inicio: null,
+    fim: null,
+    ...o,
+  }) as Linha;
+
+describe('motivoParaPular', () => {
+  it('aceita proposta que rende mais que hoje, mesmo sem custo', () => {
+    expect(motivoParaPular(linha({ diferencaPorVenda: 12.38, lucroPorVenda: null }), regras)).toBeNull();
+  });
+  it('recusa ganho abaixo do minimo e proposta que reduz o que recebe', () => {
+    expect(motivoParaPular(linha({ diferencaPorVenda: 0.2 }), regras)).toBe('ganho abaixo do minimo');
+    expect(motivoParaPular(linha({ diferencaPorVenda: -3 }), regras)).toBe('reduz o que voce recebe');
+  });
+  it('nunca adere o que da prejuizo, nao muda nada, anuncio pausado ou tipo desconhecido', () => {
+    expect(motivoParaPular(linha({ daPrejuizo: true, diferencaPorVenda: 5 }), regras)).toBe('da prejuizo');
+    expect(motivoParaPular(linha({ semEfeito: true }), regras)).toMatch(/nao muda/);
+    expect(motivoParaPular(linha({ statusAnuncio: 'paused' }), regras)).toMatch(/ativo/);
+    expect(motivoParaPular(linha({ tipo: 'VOLUME' }), regras)).toMatch(/nao sabe/);
+  });
+  it('relampago respeita a regra', () => {
+    expect(motivoParaPular(linha({ tipo: 'SMART_LIGHTNING' }), { ...regras, relampago: false })).toMatch(/relampago/);
+  });
+  it('com desconto: so passa com custo e margem acima do minimo', () => {
+    const r = { ...regras, aceitarComDesconto: true, margemMinimaPct: 15 };
+    expect(motivoParaPular(linha({ diferencaPorVenda: -3, lucroPorVenda: 20 }), r)).toBeNull();
+    expect(motivoParaPular(linha({ diferencaPorVenda: -3, lucroPorVenda: 10 }), r)).toBe('lucro abaixo da margem minima');
+    expect(motivoParaPular(linha({ diferencaPorVenda: -3, lucroPorVenda: null }), r)).toMatch(/custo/);
+  });
+});
+
+describe('escolherAdesoes', () => {
+  it('uma proposta por anuncio, a de maior ganho', () => {
+    const { escolhas } = escolherAdesoes([linha({ diferencaPorVenda: 3 }), linha({ diferencaPorVenda: 12.38, tipo: 'SMART_LIGHTNING' }), linha({ itemId: 'MLB2', diferencaPorVenda: 1 })], regras);
+    expect(escolhas.map((e) => [e.linha.itemId, e.linha.diferencaPorVenda])).toEqual([['MLB1', 12.38], ['MLB2', 1]]);
+    expect(escolhas[0].motivo).toBe('rende R$ 12,38 a mais por venda');
+  });
+  it('pula anuncio com promocao programada e conta os motivos', () => {
+    const { escolhas, pulados } = escolherAdesoes(
+      [linha({ situacao: 'programada' }), linha({}), linha({ itemId: 'MLB2', diferencaPorVenda: -1 }), linha({ itemId: 'MLB3', situacao: 'ativa' })],
+      regras,
+    );
+    expect(escolhas).toHaveLength(0);
+    expect(pulados).toEqual({ 'ja tem promocao programada': 1, 'reduz o que voce recebe': 1 });
+  });
+  it('nao insiste no que o ML recusou ha pouco', () => {
+    const l = linha({ promocaoId: 'P-X' });
+    expect(escolherAdesoes([l], regras, new Set(['MLB1|SMART|P-X'])).escolhas).toHaveLength(0);
+  });
+});
+
+describe('validarRegras', () => {
+  it('as duas chaves sao independentes e os numeros ficam na faixa', () => {
+    const r = validarRegras({ simular: true, ganhoMinimo: '1,5', margemMinimaPct: 500, maxPorRodada: 0 });
+    expect(r).toMatchObject({ simular: true, ligado: false, ganhoMinimo: 1.5, margemMinimaPct: 90, maxPorRodada: 1 });
+    expect(validarRegras({ ligado: true }, r)).toMatchObject({ simular: true, ligado: true, ganhoMinimo: 1.5 });
+  });
+  it('padrao: tudo desligado', () => {
+    expect(validarRegras(undefined)).toMatchObject({ simular: false, ligado: false });
+  });
+});
+
+describe('simulacao', () => {
+  it('registra uma vez por proposta e guarda a primeira decisao', () => {
+    const d = { itemId: 'MLB1', titulo: 't', tipo: 'SMART', rotulo: 'r', nome: null, promocaoId: 'P', chave: 'MLB1|SMART|P', precoAtual: 100, precoProposto: 90, diferencaPorVenda: 2, lucroPorVenda: null, motivo: 'm', acao: 'aderiria' as const, detalhe: null };
+    const l = linha({ fim: '2026-12-10T00:00:00Z' });
+    const a = registrarSimuladas({}, [{ d, l }], '2026-12-04T00:00:00Z');
+    const b = registrarSimuladas(a, [{ d: { ...d, diferencaPorVenda: 5 }, l }], '2026-12-04T06:00:00Z');
+    expect(b['MLB1|SMART|P']).toMatchObject({ decididaEm: '2026-12-04T00:00:00Z', ultimaVezEscolhida: '2026-12-04T06:00:00Z', diferencaPorVenda: 2 });
+  });
+  it('janela vai da decisao ate hoje ou o fim da promocao', () => {
+    const agora = Date.parse('2026-12-08T15:00:00Z');
+    expect(janelaDaSimulada({ decididaEm: '2026-12-04T15:00:00Z', inicio: null, fim: null }, agora)).toEqual({ de: '2026-12-04', ate: '2026-12-08', dias: 5 });
+    expect(janelaDaSimulada({ decididaEm: '2026-12-04T15:00:00Z', inicio: '2026-12-05T10:00:00Z', fim: '2026-12-06T10:00:00Z' }, agora)).toEqual({ de: '2026-12-05', ate: '2026-12-06', dias: 2 });
+    expect(janelaDaSimulada({ decididaEm: '2026-12-04T15:00:00Z', inicio: '2026-12-20T10:00:00Z', fim: null }, agora)).toBeNull();
+  });
+  it('recusas das ultimas 24h', () => {
+    const agora = Date.parse('2026-12-04T12:00:00Z');
+    const dec = (chave: string, acao: any) => ({ chave, acao }) as any;
+    const s = recusadasRecentes(
+      [
+        { quando: '2026-12-04T06:00:00Z', decisoes: [dec('a', 'recusada'), dec('b', 'aderiu')] } as any,
+        { quando: '2026-12-02T06:00:00Z', decisoes: [dec('c', 'recusada')] } as any,
+      ],
+      agora,
+    );
+    expect([...s]).toEqual(['a']);
+  });
+});

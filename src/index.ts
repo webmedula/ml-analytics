@@ -5,6 +5,7 @@ import { startCatalogLoop } from './core/catalogCompetition';
 import { startConversionLoop } from './core/conversion';
 import { startRatingsLoop } from './core/listingRatings';
 import { startPromocoesLoop } from './core/promocoes';
+import { startPromocoesAuto } from './core/promocoesAuto';
 import { startFichasLoop } from './core/lucro';
 import { startComprasLoop } from './core/compras';
 import { startMercadoLoop } from './core/mercado';
@@ -31,6 +32,7 @@ async function main(): Promise<void> {
   startConversionLoop();
   startRatingsLoop();
   startPromocoesLoop();
+  startPromocoesAuto();
   startFichasLoop();
   startComprasLoop();
   startMercadoLoop();

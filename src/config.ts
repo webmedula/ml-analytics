@@ -32,7 +32,7 @@ const backupKeyEnv = envDeUmDestes(['BACKUP_API_KEY', 'BACKUP_PANEL_API_KEY', 'P
 
 export const config = {
   /** Versao — atualize a cada release. Exibida no cabecalho e em /health, sempre vinda do SERVIDOR. */
-  appVersion: 'analytics v63 (2026-12-03)',
+  appVersion: 'analytics v64 (2026-12-03)',
 
   port: Number(process.env.PORT || 3010),
   serviceApiKey: process.env.SERVICE_API_KEY || '',
@@ -188,6 +188,8 @@ export const config = {
   ratingsCachePath: path.join(dataDir, 'listing-ratings-cache.json'),
   promocoesCachePath: path.join(dataDir, 'promocoes-cache.json'),
   promocoesHistoricoPath: path.join(dataDir, 'promocoes-adesoes.json'),
+  /** v64: regras e rodadas da adesao automatica (liga/desliga pelo painel). */
+  promocoesAutoPath: path.join(dataDir, 'promocoes-auto.json'),
   historyDir: path.join(dataDir, 'history'),
   tinyTokenStorePath: path.join(dataDir, 'tiny-token.json'),
   custosCachePath: path.join(dataDir, 'custos.json'),

@@ -581,3 +581,11 @@ export function custosPorSku(): Map<string, number> {
   const rows = abrirBanco().prepare('SELECT sku, custo FROM custos WHERE custo IS NOT NULL').all() as Array<{ sku: string; custo: number }>;
   return new Map(rows.map((r) => [r.sku, r.custo]));
 }
+
+/** v64: unidades vendidas (sem canceladas) de um anuncio entre duas datas YYYY-MM-DD, inclusive. */
+export function unidadesDoAnuncioNoPeriodo(itemId: string, de: string, ate: string): number {
+  const r = abrirBanco()
+    .prepare(`SELECT COALESCE(SUM(quantidade),0) AS u FROM vendas WHERE item_id = ? AND data >= ? AND data <= ? AND COALESCE(status,'') <> 'cancelled'`)
+    .all(itemId, de, ate) as Array<{ u: number }>;
+  return Number(r[0]?.u) || 0;
+}
