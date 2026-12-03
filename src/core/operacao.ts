@@ -89,6 +89,14 @@ export function lerExperiencia(raw: any): { texto: string | null; cor: string | 
 
 const r2 = (n: number | null | undefined): number | null => (n == null || !Number.isFinite(n) ? null : Math.round(n * 100) / 100);
 
+async function etapa<T>(nome: string, f: () => Promise<T>): Promise<T> {
+  try {
+    return await f();
+  } catch (err: any) {
+    throw new Error(`${nome}: ${err?.message || err}`);
+  }
+}
+
 async function emLotes<T>(lista: T[], n: number, fn: (x: T) => Promise<void>): Promise<void> {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, lista.length) }, async () => {
@@ -102,7 +110,10 @@ let ultimaFalha: { quando: string; erro: string } | null = null;
 /** Tira a foto de hoje de todos os anuncios ativos. Regravar no mesmo dia sobrescreve. */
 export function tirarFotoDaOperacao(): Promise<{ data: string; anuncios: number; falhas: number }> {
   if (fotoEmAndamento) return fotoEmAndamento;
-  fotoEmAndamento = fazerFoto().finally(() => { fotoEmAndamento = null; });
+  fotoEmAndamento = fazerFoto()
+    .then((r) => { ultimaFalha = null; return r; })
+    .catch((err: any) => { ultimaFalha = { quando: new Date().toISOString(), erro: err?.message || String(err) }; throw err; })
+    .finally(() => { fotoEmAndamento = null; });
   return fotoEmAndamento;
 }
 
@@ -110,8 +121,9 @@ async function fazerFoto(): Promise<{ data: string; anuncios: number; falhas: nu
   if (!getMlAuthStatus().authenticated) throw new Error('Mercado Livre nao autorizado.');
   const inicio = Date.now();
   const data = hojeBrasilia();
-  const ids = await getSellerItemIds(config.conversionMaxItems, false);
-  const itens = await getItemsAttributes(ids);
+  // v61: cada etapa diz o nome no erro (antes so chegava "Resource deprecated", sem dizer onde).
+  const ids = await etapa('lista de anuncios do ML', () => getSellerItemIds(config.conversionMaxItems, false));
+  const itens = await etapa('dados dos anuncios no ML', () => getItemsAttributes(ids));
   const porId = new Map<string, MlItemAttributes>(itens.map((i) => [i.id, i]));
 
   // SKU e custo: a varredura de margem ja junta ML + Tiny + custo digitado no painel.
@@ -181,12 +193,12 @@ export function startOperacaoLoop(): void {
     let ultima: string | null = null;
     try { ultima = dataDaUltimaFoto(); } catch { return; }
     if (ultima === hojeBrasilia() || (hora < 6 && ultima != null)) return;
+    // Depois de uma falha, espera 3h antes de tentar de novo (nao martela o ML de hora em hora).
+    if (ultimaFalha && Date.now() - Date.parse(ultimaFalha.quando) < 3 * 3600_000) return;
     try {
       await tirarFotoDaOperacao();
-      ultimaFalha = null;
     } catch (err: any) {
-      ultimaFalha = { quando: new Date().toISOString(), erro: err?.message || String(err) };
-      logger.warn('[OPERACAO] Falha na foto do dia:', ultimaFalha.erro);
+      logger.warn('[OPERACAO] Falha na foto do dia:', err?.message || err);
     }
   };
   // Espera as outras varreduras do boot (custos, catalogo) para a foto sair completa.
