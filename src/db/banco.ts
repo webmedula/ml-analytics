@@ -156,6 +156,48 @@ function migrar(banco: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_promocoes_fotos_item ON promocoes_fotos(item_id, tirada_em);
   `);
+  // v58: metricas dos anuncios por dia (aba Operacao).
+  banco.exec(`
+    -- Visitas de cada anuncio por dia. O ML devolve os ultimos 30 dias dia a dia; cada varredura
+    -- regrava esses dias e o que ja saiu da janela fica guardado aqui.
+    CREATE TABLE IF NOT EXISTS visitas_diarias (
+      data     TEXT NOT NULL,
+      item_id  TEXT NOT NULL,
+      visitas  INTEGER NOT NULL,
+      PRIMARY KEY (data, item_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_visitas_diarias_item ON visitas_diarias(item_id, data);
+
+    -- Foto diaria de cada anuncio, como na "Gestao de anuncios" do ML: preco, quanto recebe,
+    -- qualidade, experiencia de compra, catalogo e estoque. Uma por anuncio por dia (regravar o dia sobrescreve).
+    CREATE TABLE IF NOT EXISTS fotos_anuncios (
+      data                 TEXT NOT NULL,
+      item_id              TEXT NOT NULL,
+      titulo               TEXT,
+      sku                  TEXT,
+      permalink            TEXT,
+      status               TEXT,
+      tipo                 TEXT,
+      preco                REAL,
+      preco_agora          REAL,
+      tarifa               REAL,
+      frete                REAL,
+      voce_recebe          REAL,
+      custo                REAL,
+      estoque              INTEGER,
+      logistica            TEXT,
+      qualidade            INTEGER,
+      objetivos_pendentes  INTEGER,
+      experiencia_texto    TEXT,
+      experiencia_cor      TEXT,
+      experiencia_problema INTEGER,
+      catalogo             INTEGER,
+      buybox               TEXT,
+      tirada_em            TEXT,
+      PRIMARY KEY (data, item_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_fotos_anuncios_item ON fotos_anuncios(item_id, data);
+  `);
   // v47: a v46 guardava UMA programada; agora a lista. Banco da v46 ganha a coluna uma vez so.
   const colunas = banco.prepare('PRAGMA table_info(promocoes_fotos)').all() as Array<{ name: string }>;
   if (!colunas.some((c) => c.name === 'programadas_json')) {
@@ -395,4 +437,147 @@ export function ultimasFotosDoAnuncio(itemId: string, n: number): FotoPromocao[]
     .prepare('SELECT * FROM promocoes_fotos WHERE item_id = ? ORDER BY tirada_em DESC, id DESC LIMIT ?')
     .all(itemId, n)
     .map(dePromocaoLinha);
+}
+
+// --------------------------------------------------------------- v58: metricas por anuncio por dia
+
+export interface VisitaDoDia { data: string; itemId: string; visitas: number }
+
+/** Regrava as visitas por dia (a janela de 30 dias do ML sobrescreve o que ja havia nesses dias). */
+export function gravarVisitasDiarias(linhas: VisitaDoDia[]): number {
+  if (!linhas.length) return 0;
+  const banco = abrirBanco();
+  const st = banco.prepare(`INSERT INTO visitas_diarias (data, item_id, visitas) VALUES (?,?,?)
+    ON CONFLICT(data, item_id) DO UPDATE SET visitas = excluded.visitas`);
+  banco.exec('BEGIN');
+  try {
+    for (const l of linhas) st.run(l.data, l.itemId, Math.max(0, Math.round(l.visitas)));
+    banco.exec('COMMIT');
+  } catch (err) {
+    banco.exec('ROLLBACK');
+    throw err;
+  }
+  return linhas.length;
+}
+
+export interface FotoDoAnuncio {
+  data: string;
+  itemId: string;
+  titulo: string | null;
+  sku: string | null;
+  permalink: string | null;
+  status: string | null;
+  tipo: string | null;
+  preco: number | null;
+  precoAgora: number | null;
+  tarifa: number | null;
+  frete: number | null;
+  voceRecebe: number | null;
+  custo: number | null;
+  estoque: number | null;
+  /** 'full' | 'deposito' */
+  logistica: string | null;
+  qualidade: number | null;
+  objetivosPendentes: number | null;
+  experienciaTexto: string | null;
+  experienciaCor: string | null;
+  experienciaProblema: boolean | null;
+  catalogo: boolean;
+  buybox: string | null;
+  tiradaEm: string;
+}
+
+const COLUNAS_FOTO = 'data,item_id,titulo,sku,permalink,status,tipo,preco,preco_agora,tarifa,frete,voce_recebe,custo,estoque,logistica,qualidade,objetivos_pendentes,experiencia_texto,experiencia_cor,experiencia_problema,catalogo,buybox,tirada_em';
+
+export function gravarFotosAnuncios(fotos: FotoDoAnuncio[]): number {
+  if (!fotos.length) return 0;
+  const banco = abrirBanco();
+  const st = banco.prepare(`INSERT OR REPLACE INTO fotos_anuncios (${COLUNAS_FOTO}) VALUES (${COLUNAS_FOTO.split(',').map(() => '?').join(',')})`);
+  banco.exec('BEGIN');
+  try {
+    for (const f of fotos) {
+      st.run(
+        f.data, f.itemId, f.titulo, f.sku, f.permalink, f.status, f.tipo, f.preco, f.precoAgora, f.tarifa, f.frete,
+        f.voceRecebe, f.custo, f.estoque, f.logistica, f.qualidade, f.objetivosPendentes, f.experienciaTexto,
+        f.experienciaCor, f.experienciaProblema == null ? null : f.experienciaProblema ? 1 : 0, f.catalogo ? 1 : 0,
+        f.buybox, f.tiradaEm,
+      );
+    }
+    banco.exec('COMMIT');
+  } catch (err) {
+    banco.exec('ROLLBACK');
+    throw err;
+  }
+  return fotos.length;
+}
+
+export function deLinhaDeFoto(r: any): FotoDoAnuncio {
+  return {
+    data: r.data, itemId: r.item_id, titulo: r.titulo ?? null, sku: r.sku ?? null, permalink: r.permalink ?? null,
+    status: r.status ?? null, tipo: r.tipo ?? null, preco: r.preco ?? null, precoAgora: r.preco_agora ?? null,
+    tarifa: r.tarifa ?? null, frete: r.frete ?? null, voceRecebe: r.voce_recebe ?? null, custo: r.custo ?? null,
+    estoque: r.estoque ?? null, logistica: r.logistica ?? null, qualidade: r.qualidade ?? null,
+    objetivosPendentes: r.objetivos_pendentes ?? null, experienciaTexto: r.experiencia_texto ?? null,
+    experienciaCor: r.experiencia_cor ?? null,
+    experienciaProblema: r.experiencia_problema == null ? null : !!r.experiencia_problema,
+    catalogo: !!r.catalogo, buybox: r.buybox ?? null, tiradaEm: r.tirada_em,
+  };
+}
+
+/** Data da foto mais recente (AAAA-MM-DD) ou null. */
+export function dataDaUltimaFoto(): string | null {
+  const r = abrirBanco().prepare('SELECT MAX(data) AS d FROM fotos_anuncios').all() as Array<{ d: string | null }>;
+  return r[0]?.d ?? null;
+}
+
+export function fotosDoDia(data: string): FotoDoAnuncio[] {
+  return abrirBanco().prepare('SELECT * FROM fotos_anuncios WHERE data = ?').all(data).map(deLinhaDeFoto);
+}
+
+export function fotosDoAnuncio(itemId: string, desde: string): FotoDoAnuncio[] {
+  return abrirBanco().prepare('SELECT * FROM fotos_anuncios WHERE item_id = ? AND data >= ? ORDER BY data').all(itemId, desde).map(deLinhaDeFoto);
+}
+
+/** Somas de vendas (sem canceladas) por anuncio entre duas datas, inclusive. */
+export function vendasPorAnuncioNoPeriodo(de: string, ate: string): Array<{ item_id: string; sku: string | null; titulo: string | null; pedidos: number; unidades: number; bruto: number; comissao: number; frete: number }> {
+  return abrirBanco().prepare(`
+    SELECT item_id, MAX(sku) AS sku, MAX(titulo) AS titulo, COUNT(DISTINCT order_id) AS pedidos,
+           COALESCE(SUM(quantidade),0) AS unidades, COALESCE(SUM(bruto),0) AS bruto,
+           COALESCE(SUM(comissao),0) AS comissao, COALESCE(SUM(frete),0) AS frete
+    FROM vendas WHERE data >= ? AND data <= ? AND COALESCE(status,'') <> 'cancelled'
+    GROUP BY item_id`).all(de, ate) as any[];
+}
+
+/** Pedidos distintos no periodo (um pedido com dois anuncios conta uma vez). */
+export function pedidosNoPeriodo(de: string, ate: string): number {
+  const r = abrirBanco().prepare(`SELECT COUNT(DISTINCT order_id) AS n FROM vendas WHERE data >= ? AND data <= ? AND COALESCE(status,'') <> 'cancelled'`).all(de, ate) as Array<{ n: number }>;
+  return r[0]?.n ?? 0;
+}
+
+export function visitasPorAnuncioNoPeriodo(de: string, ate: string): Map<string, number> {
+  const rows = abrirBanco().prepare('SELECT item_id, SUM(visitas) AS v FROM visitas_diarias WHERE data >= ? AND data <= ? GROUP BY item_id').all(de, ate) as Array<{ item_id: string; v: number }>;
+  return new Map(rows.map((r) => [r.item_id, Number(r.v) || 0]));
+}
+
+/** Serie diaria da conta (ou de um anuncio): faturamento, unidades, pedidos e visitas. */
+export function serieDiaria(de: string, ate: string, itemId?: string): Array<{ data: string; bruto: number; unidades: number; pedidos: number; visitas: number }> {
+  const banco = abrirBanco();
+  const filtroV = itemId ? 'AND item_id = ?' : '';
+  const argsV = itemId ? [de, ate, itemId] : [de, ate];
+  const vendas = banco.prepare(`SELECT data, COALESCE(SUM(bruto),0) AS bruto, COALESCE(SUM(quantidade),0) AS unidades, COUNT(DISTINCT order_id) AS pedidos
+    FROM vendas WHERE data >= ? AND data <= ? AND COALESCE(status,'') <> 'cancelled' ${filtroV} GROUP BY data`).all(...argsV) as any[];
+  const visitas = banco.prepare(`SELECT data, SUM(visitas) AS visitas FROM visitas_diarias WHERE data >= ? AND data <= ? ${filtroV} GROUP BY data`).all(...argsV) as any[];
+  const porDia = new Map<string, { data: string; bruto: number; unidades: number; pedidos: number; visitas: number }>();
+  for (let d = de; d <= ate; d = new Date(Date.parse(d + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10)) {
+    porDia.set(d, { data: d, bruto: 0, unidades: 0, pedidos: 0, visitas: 0 });
+  }
+  for (const v of vendas) { const x = porDia.get(v.data); if (x) { x.bruto = Math.round(Number(v.bruto) * 100) / 100; x.unidades = Number(v.unidades); x.pedidos = Number(v.pedidos); } }
+  for (const v of visitas) { const x = porDia.get(v.data); if (x) x.visitas = Number(v.visitas); }
+  return [...porDia.values()];
+}
+
+/** Custo por SKU guardado do Tiny (tabela custos). */
+export function custosPorSku(): Map<string, number> {
+  const rows = abrirBanco().prepare('SELECT sku, custo FROM custos WHERE custo IS NOT NULL').all() as Array<{ sku: string; custo: number }>;
+  return new Map(rows.map((r) => [r.sku, r.custo]));
 }

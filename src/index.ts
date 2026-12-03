@@ -10,6 +10,7 @@ import { startComprasLoop } from './core/compras';
 import { startMercadoLoop } from './core/mercado';
 import { estadoDoBanco } from './db/banco';
 import { startSincronizacaoLoop } from './db/ingestao';
+import { startOperacaoLoop } from './core/operacao';
 
 async function main(): Promise<void> {
   // O banco e util, mas nao e condicao pro servico existir: painel, OAuth e varreduras funcionam
@@ -34,7 +35,10 @@ async function main(): Promise<void> {
   startComprasLoop();
   startMercadoLoop();
   // Sem banco nao ha o que sincronizar; ligar o loop so encheria o log de erro repetido.
-  if (banco.disponivel) startSincronizacaoLoop();
+  if (banco.disponivel) {
+    startSincronizacaoLoop();
+    startOperacaoLoop();
+  }
 }
 
 main().catch((err) => {
