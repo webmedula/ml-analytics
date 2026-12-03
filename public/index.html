@@ -4,29 +4,24 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Análise de Mercado · tiny-analytics</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/mcs-tema.css">
 <style>
-  :root {
-    --bg: #14161a; --panel: #1c1f26; --panel-2: #23262e; --border: #2e323c;
-    --text: #e8e9ec; --text-dim: #9a9fab; --accent: #3b82f6; --accent-2: #2563eb;
-    --green: #22c55e; --red: #ef4444; --yellow: #eab308;
-  }
+  /* Cores, fontes e topo: /mcs-tema.css (padrão visual MCS) */
   * { box-sizing: border-box; }
   button.danger { background: var(--red); }
-  .insight.warn { background: rgba(234,179,8,.12); border-color: rgba(234,179,8,.35); color: #f5e6b0; }
-  .insight.bad { background: rgba(239,68,68,.12); border-color: rgba(239,68,68,.35); color: #ffcfcf; }
+  .insight.warn { background: var(--mcs-aviso-claro); border-color: #f0d58a; color: var(--mcs-aviso); }
+  .insight.bad { background: var(--mcs-erro-claro); border-color: #f2b8b3; color: var(--mcs-erro); }
   pre.json { background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 10px; overflow: auto; font-size: 12px; }
   #promoModal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.65); z-index: 50; align-items: center; justify-content: center; padding: 16px; }
-  #promoModal input.txt { padding: 8px 10px; border-radius: 6px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); font-size: 13px; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; background: var(--bg); color: var(--text); }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; gap: 10px; }
-  header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  #promoModal input.txt { padding: 8px 10px; border-radius: var(--mcs-raio-p); background: #fff; color: var(--text); border: 1px solid var(--mcs-campo); font-family: inherit; font-size: 13px; }
   main { padding: 24px; max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
-  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--mcs-raio); padding: 18px 20px; box-shadow: var(--mcs-sombra); }
   .panel h2 { margin: 0 0 14px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-dim); }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  button { background: var(--accent); color: white; border: none; border-radius: 6px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  button { background: var(--accent); color: white; border: 1px solid transparent; border-radius: var(--mcs-raio-p); font-family: inherit; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
   button:hover { background: var(--accent-2); }
-  button.secondary { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); }
+  button.secondary { background: #fff; border: 1px solid var(--mcs-campo); color: var(--text); }
   table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
   th { color: var(--text-dim); font-weight: 600; font-size: 11px; text-transform: uppercase; }
@@ -34,32 +29,32 @@
   .muted { color: var(--text-dim); font-size: 12px; }
   a { color: var(--accent); text-decoration: none; }
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
-  .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; cursor: pointer; transition: border-color .12s; }
+  .kpi { background: var(--panel); border: 1px solid var(--border); border-top: 3px solid var(--mcs-laranja); border-radius: 10px; padding: 14px; cursor: pointer; transition: border-color .12s; }
   .kpi:hover { border-color: var(--accent); }
   .kpi.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
   .kpi .t { font-size: 12px; color: var(--text-dim); margin-bottom: 8px; }
   .kpi .v { font-size: 26px; font-weight: 700; line-height: 1; }
   .kpi .v.bad { color: var(--red); } .kpi .v.ok { color: var(--green); } .kpi .v.warn { color: var(--yellow); }
   .kpi .sub { font-size: 12px; color: var(--text-dim); margin-top: 6px; }
-  .kpi.disabled { cursor: default; opacity: .7; } .kpi.disabled:hover { border-color: var(--border); }
-  .insight { display: flex; gap: 10px; align-items: flex-start; background: rgba(59,130,246,.12); border: 1px solid rgba(59,130,246,.3); border-radius: 10px; padding: 14px 16px; font-size: 14px; color: #cfe0ff; line-height: 1.5; }
+  .kpi.disabled { cursor: default; } .kpi.disabled:hover { border-color: var(--border); }
+  .insight { display: flex; gap: 10px; align-items: flex-start; background: var(--mcs-info-claro); border: 1px solid #c4d6f0; border-radius: 10px; padding: 14px 16px; font-size: 14px; color: var(--mcs-info); line-height: 1.5; }
   .tag { padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
-  .tag.perdendo { background: rgba(239,68,68,.15); color: var(--red); }
-  .tag.ganhando { background: rgba(34,197,94,.15); color: var(--green); }
-  .tag.empatado { background: rgba(234,179,8,.15); color: var(--yellow); }
+  .tag.perdendo { background: var(--mcs-erro-claro); color: var(--red); }
+  .tag.ganhando { background: var(--mcs-ok-claro); color: var(--green); }
+  .tag.empatado { background: var(--mcs-aviso-claro); color: var(--yellow); }
   .tag.indefinido { background: var(--panel-2); color: var(--text-dim); }
-  .tag.motivo { background: rgba(59,130,246,.15); color: var(--accent); margin: 0 3px 3px 0; display: inline-block; }
-  .tag.recriavel { background: rgba(34,197,94,.15); color: var(--green); }
-  .tag.depende_do_user_product { background: rgba(234,179,8,.15); color: var(--yellow); }
-  .tag.preso_ao_catalogo { background: rgba(239,68,68,.15); color: var(--red); }
+  .tag.motivo { background: var(--mcs-info-claro); color: var(--mcs-info); margin: 0 3px 3px 0; display: inline-block; }
+  .tag.recriavel { background: var(--mcs-ok-claro); color: var(--green); }
+  .tag.depende_do_user_product { background: var(--mcs-aviso-claro); color: var(--yellow); }
+  .tag.preso_ao_catalogo { background: var(--mcs-erro-claro); color: var(--red); }
   .tag.poucas_opinioes, .tag.nota_ok, .tag.sem_opinioes, .tag.sem_dados { background: var(--panel-2); color: var(--text-dim); }
   .evid { max-width: 340px; }
   .title-cell { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .motivo-cell { max-width: 200px; }
   .chartwrap { position: relative; width: 100%; height: 230px; }
   .detail-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-  input.mini { padding: 7px 10px; border-radius: 6px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); font-size: 13px; width: 70px; }
-  select.mini { padding: 7px 10px; border-radius: 6px; background: var(--panel-2); color: var(--text); border: 1px solid var(--border); font-size: 13px; }
+  input.mini { padding: 7px 10px; border-radius: var(--mcs-raio-p); background: #fff; color: var(--text); border: 1px solid var(--mcs-campo); font-family: inherit; font-size: 13px; width: 70px; }
+  select.mini { padding: 7px 10px; border-radius: var(--mcs-raio-p); background: #fff; color: var(--text); border: 1px solid var(--mcs-campo); font-family: inherit; font-size: 13px; }
   .aba-custos td.num { white-space: nowrap; }
   .qrow { padding: 11px 2px; border-bottom: 1px solid var(--border); }
   .qrow .qtext { font-size: 14px; margin-bottom: 3px; }
@@ -68,27 +63,27 @@
          border-radius: 0; padding: 10px 18px; font-size: 14px; font-weight: 600; cursor: pointer; }
   .tab:hover { background: transparent; color: var(--text); }
   .tab.active { color: var(--text); border-bottom-color: var(--accent); }
-  .tag.rompido { background: rgba(239,68,68,.2); color: #ff9b9b; }
-  .tag.critico { background: rgba(239,68,68,.15); color: var(--red); }
-  .tag.atencao { background: rgba(234,179,8,.15); color: var(--yellow); }
-  .tag.ok { background: rgba(34,197,94,.15); color: var(--green); }
+  .tag.rompido { background: var(--mcs-erro); color: #fff; }
+  .tag.critico { background: var(--mcs-erro-claro); color: var(--red); }
+  .tag.atencao { background: var(--mcs-aviso-claro); color: var(--yellow); }
+  .tag.ok { background: var(--mcs-ok-claro); color: var(--green); }
   .tag.parado { background: var(--panel-2); color: var(--text-dim); }
   .delta-up { color: var(--green); } .delta-down { color: var(--red); }
   .spark { vertical-align: middle; }
   .chip { background: var(--panel-2); border: 1px solid var(--border); color: var(--text-dim); border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; }
   .chip:hover { background: var(--panel-2); color: var(--text); }
-  .chip.active { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 1px var(--accent) inset; }
-  .tag.relampago { background: rgba(234,179,8,.18); color: var(--yellow); }
-  .tag.mlbanca { background: rgba(34,197,94,.15); color: var(--green); }
-  .tag.novo { background: rgba(59,130,246,.18); color: var(--accent); }
-  .tag.ativa { background: rgba(34,197,94,.18); color: var(--green); }
-  .tag.programada { background: rgba(59,130,246,.18); color: var(--accent); }
+  .chip.active { background: var(--mcs-marca-clara); border-color: var(--mcs-marca-clara); color: var(--mcs-marca-escura); }
+  .tag.relampago { background: var(--mcs-aviso-claro); color: var(--yellow); }
+  .tag.mlbanca { background: var(--mcs-ok-claro); color: var(--green); }
+  .tag.novo { background: var(--mcs-info-claro); color: var(--mcs-info); }
+  .tag.ativa { background: var(--mcs-ok-claro); color: var(--green); }
+  .tag.programada { background: var(--mcs-info-claro); color: var(--mcs-info); }
   .tag.proposta { background: var(--panel-2); color: var(--text-dim); }
   tr.item-head td { background: var(--panel-2); border-bottom: 1px solid var(--border); }
   tr.promo-row td:first-child { padding-left: 22px; }
   .table-scroll { overflow-x: auto; }
-  .tag.alta { background: rgba(239,68,68,.15); color: var(--red); }
-  .tag.media { background: rgba(234,179,8,.15); color: var(--yellow); }
+  .tag.alta { background: var(--mcs-erro-claro); color: var(--red); }
+  .tag.media { background: var(--mcs-aviso-claro); color: var(--yellow); }
   .tag.baixa { background: var(--panel-2); color: var(--text-dim); }
   .op-motivo { margin: 2px 0; font-size: 13px; }
   .op-motivo .acao { color: var(--text-dim); font-size: 12px; }
@@ -99,9 +94,10 @@
 </head>
 <body>
 
-<header>
-  <h1>Análise de Mercado <span class="muted" id="appVersion"></span></h1>
-  <div class="row">
+<header class="mcs-topo">
+  <a class="mcs-logo" href="/"><img src="/logo.png" alt="MCS Brasil" width="500" height="125"></a>
+  <span class="mcs-sistema">Análise de Mercado <small id="appVersion"></small></span>
+  <div class="mcs-topo-dir">
     <span class="muted" id="mlStatus"></span>
     <span class="muted" id="info"></span>
     <button class="secondary" onclick="exportCsv()">Exportar CSV</button>
@@ -432,10 +428,10 @@ function renderChart() {
   if (labels.length === 0) { if (chart) chart.destroy(); ctx.getContext('2d').clearRect(0, 0, ctx.width, ctx.height); return; }
   chart = new Chart(ctx, {
     type: 'bar',
-    data: { labels, datasets: [{ label: 'Anúncios', data: vals, backgroundColor: '#3b82f6', borderRadius: 4, barThickness: 22 }] },
+    data: { labels, datasets: [{ label: 'Anúncios', data: vals, backgroundColor: '#c73e00', borderRadius: 4, barThickness: 22 }] },
     options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false,
       plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.parsed.x + ' anúncio(s) perdem por falta de ' + c.label } } },
-      scales: { x: { beginAtZero: true, ticks: { precision: 0, color: '#9a9fab' }, grid: { color: 'rgba(154,159,171,0.2)' } }, y: { ticks: { color: '#9a9fab' }, grid: { display: false } } } }
+      scales: { x: { beginAtZero: true, ticks: { precision: 0, color: '#6b5e56' }, grid: { color: '#eadfd6' } }, y: { ticks: { color: '#6b5e56' }, grid: { display: false } } } }
   });
 }
 
@@ -523,7 +519,7 @@ const VEREDITO = {
 
 const ACAO = {
   recriar:                { rotulo: 'recriar', cor: 'var(--green)' },
-  recriar_com_cautela:    { rotulo: 'recriar com cautela', cor: 'var(--amber, #d79a2b)' },
+  recriar_com_cautela:    { rotulo: 'recriar com cautela', cor: 'var(--mcs-aviso)' },
   recuperar_por_avaliacao:{ rotulo: 'recuperar por avaliação', cor: 'var(--green)' },
   sondar:                 { rotulo: 'sondar antes', cor: 'var(--text-dim)' },
   nao_recriar:            { rotulo: 'não recriar', cor: 'var(--red)' },
@@ -816,17 +812,17 @@ function renderOpChart() {
     data: {
       labels: serie.map(d => fmtDia(d.data)),
       datasets: [
-        { type: 'bar', label: 'Faturamento (R$)', data: serie.map(d => d.bruto), backgroundColor: 'rgba(59,130,246,.55)', yAxisID: 'y' },
-        { type: 'line', label: 'Visitas', data: serie.map(d => d.visitas), borderColor: '#eab308', pointRadius: 0, tension: .3, yAxisID: 'y2' },
+        { type: 'bar', label: 'Faturamento (R$)', data: serie.map(d => d.bruto), backgroundColor: 'rgba(245,80,0,.55)', yAxisID: 'y' },
+        { type: 'line', label: 'Visitas', data: serie.map(d => d.visitas), borderColor: '#1f4a85', pointRadius: 0, tension: .3, yAxisID: 'y2' },
       ],
     },
     options: {
       responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-      plugins: { legend: { labels: { color: '#9a9fab' } } },
+      plugins: { legend: { labels: { color: '#6b5e56' } } },
       scales: {
-        x: { ticks: { color: '#9a9fab', maxTicksLimit: 12 }, grid: { display: false } },
-        y: { ticks: { color: '#9a9fab' }, grid: { color: '#2e323c' } },
-        y2: { position: 'right', ticks: { color: '#9a9fab' }, grid: { display: false } },
+        x: { ticks: { color: '#6b5e56', maxTicksLimit: 12 }, grid: { display: false } },
+        y: { ticks: { color: '#6b5e56' }, grid: { color: '#eadfd6' } },
+        y2: { position: 'right', ticks: { color: '#6b5e56' }, grid: { display: false } },
       },
     },
   });
@@ -1181,12 +1177,12 @@ function renderAcompanhamento() {
   // 1. Vence em breve, agrupado por promoção + dia do fim. Recolhido por padrão.
   const grupos = (acomp.grupos || []).map(g => ({ g, anuncios: g.anuncios.filter(casa) })).filter(x => x.anuncios.length);
   const secVence = avisoHist ? semHist('⏳ Vence em breve') : titulo('⏳ Vence em breve', grupos.length) + (grupos.length ? grupos.map(({ g, anuncios }) => {
-    const cinza = g.todosCobertos ? ' style="color:#888"' : '';
+    const cinza = g.todosCobertos ? ' style="color:var(--text-dim)"' : '';
     const quando = g.diasRestantes <= 0 ? 'termina hoje' : g.prazo;
     return '<details' + open + ' style="margin-bottom:6px"><summary' + cinza + ' style="cursor:pointer"><b>' + esc(g.nome || g.tipo) + '</b> <span class="muted">' + esc(g.rotuloTipo) + '</span> · fim ' + fmtBRT(g.fim) +
       ' · <b>' + esc(quando) + '</b> · ' + g.total + ' anúncio' + (g.total > 1 ? 's' : '') + (g.cobertos ? ' · ' + g.cobertos + ' coberto' + (g.cobertos > 1 ? 's' : '') : '') + '</summary>' +
       tabela('<th>Anúncio</th><th>Melhor substituta</th>', anuncios.map(o =>
-        '<tr' + (o.coberta ? ' style="color:#888"' : '') + '><td>' + anun(o) + '</td><td>' +
+        '<tr' + (o.coberta ? ' style="color:var(--text-dim)"' : '') + '><td>' + anun(o) + '</td><td>' +
         (o.coberta ? '<span class="muted">coberta: há programada que continua depois (começa ' + fmtBRT(o.programadaInicio) + ')</span>'
           : (o.folga ? '<div class="muted">programada começa ' + fmtBRT(o.programadaInicio) + ': folga de ' + esc(o.folga) + ' (não cobre)</div>' : '') + subst(o)) + '</td></tr>').join('')) +
       '</details>';
