@@ -766,7 +766,11 @@ function renderOperacao() {
   document.getElementById('opControls').innerHTML =
     '<button class="chip ' + (opDias === 7 ? 'active' : '') + '" onclick="setOpDias(7)">7 dias</button>' +
     '<button class="chip ' + (opDias === 30 ? 'active' : '') + '" onclick="setOpDias(30)">30 dias</button>' +
-    '<button class="secondary" onclick="carregarOperacao()">Atualizar</button>';
+    '<button class="secondary" onclick="carregarOperacao()">Atualizar</button>' +
+    '<button id="opFotoBtn" onclick="tirarFotoAgora()" title="Busca agora no ML preço, quanto recebe, qualidade, experiência, catálogo e estoque de cada anúncio">📷 Tirar foto agora</button>' +
+    '<span class="muted" id="opFotoStatus"></span>';
+  renderFotoStatus(o.foto);
+  if (o.foto && o.foto.emAndamento) acompanharFoto();
   const a = o.atual, p = o.anterior, s = o.saude;
   const pct = n => n == null ? '—' : String(n).replace('.', ',') + '%';
   const cards = [
@@ -857,6 +861,31 @@ function renderOpAtencao() {
   }).join('');
   document.getElementById('opAtencao').innerHTML = '<div class="muted">' + lista.length + ' anúncio(s), o mais grave primeiro. Vendas, visitas e conversão: últimos ' + o.dias + ' dias contra os ' + o.dias + ' anteriores.</div>' +
     '<div class="table-scroll"><table><thead><tr><th>Anúncio</th><th>O que está acontecendo</th><th class="num">Vendas</th><th class="num">Visitas</th><th class="num">Conv.</th><th class="num">Estoque</th><th class="num">Você recebe</th><th class="num">Qualidade</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+// v62: foto dos anúncios na hora. Leva alguns minutos (várias consultas por anúncio): acompanha o andamento.
+let opFotoTimer = null;
+function renderFotoStatus(f) {
+  const btn = document.getElementById('opFotoBtn'), st = document.getElementById('opFotoStatus');
+  if (!btn || !st) return;
+  btn.disabled = !!(f && f.emAndamento);
+  btn.style.opacity = btn.disabled ? '.6' : '';
+  if (f && f.emAndamento) st.textContent = f.total ? 'tirando foto… ' + f.feitos + ' de ' + f.total + ' anúncios' : 'tirando foto… buscando a lista de anúncios';
+  else if (f && f.ultima) st.textContent = 'última foto ' + fmtHora(f.ultima.quando);
+  else st.textContent = '';
+}
+async function tirarFotoAgora() {
+  try { renderFotoStatus(await apiPost('/api/operacao/foto')); acompanharFoto(); }
+  catch (e) { document.getElementById('opFotoStatus').textContent = 'não foi possível: ' + e.message; }
+}
+function acompanharFoto() {
+  clearTimeout(opFotoTimer);
+  opFotoTimer = setTimeout(async () => {
+    let f = null;
+    try { f = await api('/api/operacao/foto'); } catch (e) { return; }
+    if (f.emAndamento) { renderFotoStatus(f); acompanharFoto(); }
+    else carregarOperacao(); // terminou (ou falhou): recarrega a aba com a foto nova ou o erro
+  }, 5000);
 }
 
 async function carregarEvolucao(itemId) {

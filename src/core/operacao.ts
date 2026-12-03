@@ -106,20 +106,28 @@ async function emLotes<T>(lista: T[], n: number, fn: (x: T) => Promise<void>): P
 
 let fotoEmAndamento: Promise<{ data: string; anuncios: number; falhas: number }> | null = null;
 let ultimaFalha: { quando: string; erro: string } | null = null;
+/** v62: andamento da foto (o botao do painel acompanha). */
+let andamento: { iniciadaEm: string; feitos: number; total: number } | null = null;
+let ultimaFoto: { quando: string; anuncios: number; falhas: number } | null = null;
+
+export function estadoDaFoto(): { emAndamento: boolean; iniciadaEm: string | null; feitos: number; total: number; ultima: typeof ultimaFoto; ultimaFalha: typeof ultimaFalha } {
+  return { emAndamento: !!fotoEmAndamento, iniciadaEm: andamento?.iniciadaEm ?? null, feitos: andamento?.feitos ?? 0, total: andamento?.total ?? 0, ultima: ultimaFoto, ultimaFalha };
+}
 
 /** Tira a foto de hoje de todos os anuncios ativos. Regravar no mesmo dia sobrescreve. */
 export function tirarFotoDaOperacao(): Promise<{ data: string; anuncios: number; falhas: number }> {
   if (fotoEmAndamento) return fotoEmAndamento;
   fotoEmAndamento = fazerFoto()
-    .then((r) => { ultimaFalha = null; return r; })
+    .then((r) => { ultimaFalha = null; ultimaFoto = { quando: new Date().toISOString(), anuncios: r.anuncios, falhas: r.falhas }; return r; })
     .catch((err: any) => { ultimaFalha = { quando: new Date().toISOString(), erro: err?.message || String(err) }; throw err; })
-    .finally(() => { fotoEmAndamento = null; });
+    .finally(() => { fotoEmAndamento = null; andamento = null; });
   return fotoEmAndamento;
 }
 
 async function fazerFoto(): Promise<{ data: string; anuncios: number; falhas: number }> {
   if (!getMlAuthStatus().authenticated) throw new Error('Mercado Livre nao autorizado.');
   const inicio = Date.now();
+  andamento = { iniciadaEm: new Date().toISOString(), feitos: 0, total: 0 };
   const data = hojeBrasilia();
   // v61: cada etapa diz o nome no erro (antes so chegava "Resource deprecated", sem dizer onde).
   const ids = await etapa('lista de anuncios do ML', () => getSellerItemIds(config.conversionMaxItems, false));
@@ -136,7 +144,9 @@ async function fazerFoto(): Promise<{ data: string; anuncios: number; falhas: nu
 
   const fotos: FotoDoAnuncio[] = [];
   let falhas = 0;
+  if (andamento) andamento.total = ids.length;
   await emLotes(ids, 4, async (id) => {
+    if (andamento) andamento.feitos++;
     const it = porId.get(id);
     if (!it) { falhas++; return; }
     let precoAgora: number | null = null, tarifa: number | null = null, frete: number | null = null;
@@ -454,6 +464,7 @@ export interface ConsultaOperacao {
   resumoAtencao: Record<string, number>;
   avisos: string[];
   ultimaFalhaDaFoto: { quando: string; erro: string } | null;
+  foto: ReturnType<typeof estadoDaFoto>;
 }
 
 export function consultarOperacao(dias = 7, lim: Limites = LIMITES_PADRAO): ConsultaOperacao {
@@ -509,7 +520,7 @@ export function consultarOperacao(dias = 7, lim: Limites = LIMITES_PADRAO): Cons
     .map((e) => ({ itemId: e.itemId, titulo: e.titulo, permalink: e.permalink, bruto: r2(e.bruto)!, brutoAnt: r2(e.brutoAnt)!, unidades: e.unidades, visitas: e.visitas, conversao: conv(e.unidades, e.visitas) }));
 
   const avisos: string[] = [];
-  if (!fotoDe) avisos.push('A primeira foto dos anúncios (qualidade, experiência, quanto recebe) ainda não foi tirada. Ela sai uma vez por dia, a partir das 6h.');
+  if (!fotoDe) avisos.push('A primeira foto dos anúncios (qualidade, experiência, quanto recebe) ainda não foi tirada. Ela sai sozinha uma vez por dia, a partir das 6h, ou na hora pelo botão "Tirar foto agora".');
   if (tAtual.visitas === 0 && tAtual.unidades > 0) avisos.push('Ainda sem visitas por dia guardadas: elas entram na próxima varredura de conversão.');
   if (tAnt.unidades === 0 && tAtual.unidades > 0) avisos.push('O período anterior ainda não tem vendas guardadas: a comparação fica completa conforme o histórico cresce.');
 
@@ -528,7 +539,7 @@ export function consultarOperacao(dias = 7, lim: Limites = LIMITES_PADRAO): Cons
       estoqueDeposito: fotos.filter((f) => f.logistica !== 'full').reduce((t, f) => t + (f.estoque ?? 0), 0),
       valorEmEstoque: temValor ? r2(valorEmEstoque) : null,
     },
-    topAnuncios, atencao, resumoAtencao, avisos, ultimaFalhaDaFoto: ultimaFalha,
+    topAnuncios, atencao, resumoAtencao, avisos, ultimaFalhaDaFoto: ultimaFalha, foto: estadoDaFoto(),
   };
 }
 
