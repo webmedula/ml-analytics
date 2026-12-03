@@ -149,16 +149,36 @@ export async function getPurchaseExperienceRaw(itemId: string): Promise<any> {
   return mlRequest<any>(`/reputation/items/${encodeURIComponent(itemId)}/purchase_experience/integrators?locale=pt_BR`);
 }
 
+/** Qual forma do multiget de atributos o ML aceitou da ultima vez (indice em ATTRS_TENTATIVAS). */
+let attrsQueFunciona = 0;
+const ATTRS_COMPLETOS = 'id,title,price,currency_id,status,catalog_listing,catalog_product_id,permalink,sold_quantity,available_quantity,seller_id,date_created,health,listing_type_id,category_id,shipping,condition';
+/**
+ * v61: o ML passou a responder "Resource deprecated - client no longer allowed to consume this resource" para
+ * alguns campos do multiget (o mesmo que a v53 viu no SKU; o suspeito e `health`, trocado pela rota de
+ * qualidade /item/{id}/performance). Tenta com todos os campos; se recusar, sem `health`; por ultimo, sem filtro.
+ */
+const ATTRS_TENTATIVAS: Array<string | null> = [ATTRS_COMPLETOS, ATTRS_COMPLETOS.replace(',health', ''), null];
+
 /** Multiget de atributos de varios itens (o ML aceita ate 20 ids por chamada em /items?ids=). */
 export async function getItemsAttributes(ids: string[]): Promise<MlItemAttributes[]> {
-  const attrs = 'id,title,price,currency_id,status,catalog_listing,catalog_product_id,permalink,sold_quantity,available_quantity,seller_id,date_created,health,listing_type_id,category_id,shipping,condition';
   const out: MlItemAttributes[] = [];
 
   for (let i = 0; i < ids.length; i += 20) {
     const chunk = ids.slice(i, i + 20);
-    const data = await mlRequest<Array<{ code: number; body: MlItemAttributes }>>(
-      `/items?ids=${chunk.join(',')}&attributes=${attrs}`,
-    );
+    let data: Array<{ code: number; body: MlItemAttributes }> | undefined;
+    let ultimoErro: unknown = null;
+    for (let t = attrsQueFunciona; t < ATTRS_TENTATIVAS.length; t++) {
+      const attrs = ATTRS_TENTATIVAS[t];
+      try {
+        data = await mlRequest<Array<{ code: number; body: MlItemAttributes }>>(`/items?ids=${chunk.join(',')}${attrs ? `&attributes=${attrs}` : ''}`);
+        if (t !== attrsQueFunciona) logger.warn(`[ML API] multiget de atributos caiu para a forma ${t} (${t === 1 ? 'sem health' : 'sem filtro'})`);
+        attrsQueFunciona = t;
+        break;
+      } catch (err) {
+        ultimoErro = err;
+      }
+    }
+    if (!data) throw ultimoErro;
     for (const entry of data || []) {
       if (entry?.code === 200 && entry.body?.id) out.push(entry.body);
     }

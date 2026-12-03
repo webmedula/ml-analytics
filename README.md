@@ -1,5 +1,10 @@
 # tiny-analytics
 
+> **v61 (2026-12-03):** a foto diária da aba Operação falhava com "Resource deprecated - client no longer allowed to consume
+> this resource": o ML passou a recusar campo(s) no multiget `/items?ids=` (suspeito: `health`). `getItemsAttributes` agora tenta
+> com todos os campos, depois sem `health`, depois sem filtro (mesma saída que a v53 deu ao SKU). A foto diz a etapa no erro e,
+> depois de uma falha, espera 3h para tentar de novo.
+>
 > **v58 (2026-12-03):** **Aba Operação** — as métricas da "Gestão de anúncios" do ML guardadas por dia. Tabelas novas no
 > banco: `visitas_diarias` (visitas de cada anúncio por dia, gravadas pela varredura de conversão a partir do detalhe diário de 30
 > dias que o ML já devolve) e `fotos_anuncios` (uma foto por anúncio por dia, a partir das 6h de Brasília: preço, preço com promoção,
