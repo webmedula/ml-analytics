@@ -149,42 +149,69 @@ export async function getPurchaseExperienceRaw(itemId: string): Promise<any> {
   return mlRequest<any>(`/reputation/items/${encodeURIComponent(itemId)}/purchase_experience/integrators?locale=pt_BR`);
 }
 
-/** Qual forma do multiget de atributos o ML aceitou da ultima vez (indice em ATTRS_TENTATIVAS). */
-let attrsQueFunciona = 0;
-const ATTRS_COMPLETOS = 'id,title,price,currency_id,status,catalog_listing,catalog_product_id,permalink,sold_quantity,available_quantity,seller_id,date_created,health,listing_type_id,category_id,shipping,condition';
+// ------------------------------------------------------------------ v63: leitura de anuncios em lote
+
 /**
- * v61: o ML passou a responder "Resource deprecated - client no longer allowed to consume this resource" para
- * alguns campos do multiget (o mesmo que a v53 viu no SKU; o suspeito e `health`, trocado pela rota de
- * qualidade /item/{id}/performance). Tenta com todos os campos; se recusar, sem `health`; por ultimo, sem filtro.
+ * v63: o ML DESCONTINUOU o multiget `GET /items?ids=` (403 "Resource deprecated - client no longer allowed to
+ * consume this resource", prazo 25/10/2026 no guia de migracao). O substituto e `GET /items/bulk?ids=`
+ * (ate 20 ids), que responde [{ id, status_code, body }] — `status_code` no lugar do antigo `code`. Para
+ * escolher campos, cada um leva o prefixo `body.` e `status_code` precisa vir junto, senao o elemento some.
+ *
+ * Ordem das tentativas (lembra a que funcionou): bulk com campos → bulk sem filtro → multiget antigo (caso o
+ * ML ainda aceite para alguma conta).
  */
-const ATTRS_TENTATIVAS: Array<string | null> = [ATTRS_COMPLETOS, ATTRS_COMPLETOS.replace(',health', ''), null];
+export function parametrosDoLote(ids: string[], campos: string[] | null): string {
+  const base = `ids=${ids.join(',')}`;
+  if (!campos || !campos.length) return base;
+  return `${base}&attributes=${['status_code', ...campos.map((c) => `body.${c}`)].join(',')}`;
+}
 
-/** Multiget de atributos de varios itens (o ML aceita ate 20 ids por chamada em /items?ids=). */
-export async function getItemsAttributes(ids: string[]): Promise<MlItemAttributes[]> {
-  const out: MlItemAttributes[] = [];
+/** Corpos dos itens que vieram com 200, aceitando o formato novo (status_code) e o antigo (code). PURA. */
+export function lerRespostaDoLote(data: unknown): any[] {
+  if (!Array.isArray(data)) throw new Error(`leitura em lote: formato inesperado (${typeof data})`);
+  const out: any[] = [];
+  for (const e of data as any[]) {
+    const status = Number(e?.status_code ?? e?.code);
+    if (status === 200 && e?.body && typeof e.body === 'object') out.push({ ...e.body, id: e.body.id ?? e.id });
+  }
+  return out;
+}
 
+let formaDoLote = 0;
+const FORMAS_DO_LOTE = ['bulk com campos', 'bulk sem filtro', 'multiget antigo'] as const;
+
+/** Le ate N anuncios, de 20 em 20, pela rota que o ML aceitar. Devolve os corpos (so os que vieram com 200). */
+export async function lerItensEmLote(ids: string[], campos: string[] | null): Promise<any[]> {
+  const out: any[] = [];
   for (let i = 0; i < ids.length; i += 20) {
     const chunk = ids.slice(i, i + 20);
-    let data: Array<{ code: number; body: MlItemAttributes }> | undefined;
+    let lidos: any[] | null = null;
     let ultimoErro: unknown = null;
-    for (let t = attrsQueFunciona; t < ATTRS_TENTATIVAS.length; t++) {
-      const attrs = ATTRS_TENTATIVAS[t];
+    for (let f = formaDoLote; f < FORMAS_DO_LOTE.length; f++) {
+      const rota =
+        f === 0 ? `/items/bulk?${parametrosDoLote(chunk, campos)}`
+        : f === 1 ? `/items/bulk?${parametrosDoLote(chunk, null)}`
+        : `/items?ids=${chunk.join(',')}${campos?.length ? `&attributes=${campos.join(',')}` : ''}`;
       try {
-        data = await mlRequest<Array<{ code: number; body: MlItemAttributes }>>(`/items?ids=${chunk.join(',')}${attrs ? `&attributes=${attrs}` : ''}`);
-        if (t !== attrsQueFunciona) logger.warn(`[ML API] multiget de atributos caiu para a forma ${t} (${t === 1 ? 'sem health' : 'sem filtro'})`);
-        attrsQueFunciona = t;
+        lidos = lerRespostaDoLote(await mlRequest<unknown>(rota));
+        if (f !== formaDoLote) logger.warn(`[ML API] leitura em lote caiu para: ${FORMAS_DO_LOTE[f]}`);
+        formaDoLote = f;
         break;
       } catch (err) {
         ultimoErro = err;
       }
     }
-    if (!data) throw ultimoErro;
-    for (const entry of data || []) {
-      if (entry?.code === 200 && entry.body?.id) out.push(entry.body);
-    }
+    if (!lidos) throw ultimoErro;
+    out.push(...lidos);
   }
-
   return out;
+}
+
+const CAMPOS_DO_ANUNCIO = ['id', 'title', 'price', 'currency_id', 'status', 'catalog_listing', 'catalog_product_id', 'permalink', 'sold_quantity', 'available_quantity', 'seller_id', 'date_created', 'health', 'listing_type_id', 'category_id', 'shipping', 'condition'];
+
+/** Atributos de varios anuncios (via /items/bulk desde a v63). */
+export async function getItemsAttributes(ids: string[]): Promise<MlItemAttributes[]> {
+  return (await lerItensEmLote(ids, CAMPOS_DO_ANUNCIO)).filter((b) => b?.id) as MlItemAttributes[];
 }
 
 /**
@@ -226,40 +253,14 @@ export function extrairSku(item: any): { sku: string | null; origem: string | nu
   return { sku: null, origem: null };
 }
 
-/** Qual forma do multiget de SKU o ML aceitou da ultima vez (indice em `tentativas`). */
-let skuAttrsQueFunciona = 0;
-
-/** Multiget so dos campos onde o SKU pode estar. Devolve itemId -> sku + de onde veio. */
+/** SKU de cada anuncio (campos onde o SKU pode estar). Devolve itemId -> sku + de onde veio. */
 export async function getItemsSkus(ids: string[]): Promise<Map<string, { sku: string | null; origem: string | null; title?: string }>> {
-  // v53: o ML passou a recusar alguns campos no multiget ("Resource deprecated"). Se o pedido com
-  // todos os campos falhar, tenta de novo so com os atributos (SELLER_SKU) e, por ultimo, sem filtro.
-  const tentativas = ['id,title,seller_custom_field,attributes,variations', 'id,title,attributes,variations', null];
   const out = new Map<string, { sku: string | null; origem: string | null; title?: string }>();
-
-  for (let i = 0; i < ids.length; i += 20) {
-    const chunk = ids.slice(i, i + 20);
-    let data: Array<{ code: number; body: any }> | undefined;
-    let ultimoErro: unknown = null;
-    for (let t = skuAttrsQueFunciona; t < tentativas.length; t++) {
-      const attrs = tentativas[t];
-      try {
-        data = await mlRequest<Array<{ code: number; body: any }>>(`/items?ids=${chunk.join(',')}${attrs ? `&attributes=${attrs}` : ''}`);
-        if (t !== skuAttrsQueFunciona) logger.warn(`[ML API] multiget de SKU caiu para a forma ${t} (${attrs ?? 'sem filtro'})`);
-        skuAttrsQueFunciona = t;
-        break;
-      } catch (err) {
-        ultimoErro = err;
-      }
-    }
-    if (!data) throw ultimoErro;
-    for (const entry of data || []) {
-      if (entry?.code === 200 && entry.body?.id) {
-        const { sku, origem } = extrairSku(entry.body);
-        out.set(entry.body.id, { sku, origem, title: entry.body.title });
-      }
-    }
+  for (const body of await lerItensEmLote(ids, ['id', 'title', 'seller_custom_field', 'attributes', 'variations'])) {
+    if (!body?.id) continue;
+    const { sku, origem } = extrairSku(body);
+    out.set(body.id, { sku, origem, title: body.title });
   }
-
   return out;
 }
 

@@ -1,5 +1,10 @@
 # tiny-analytics
 
+> **v63 (2026-12-03):** o ML descontinuou o multiget `GET /items?ids=` (403 "Resource deprecated - client no longer allowed to
+> consume this resource"). A leitura de anúncios em lote (`getItemsAttributes`, `getItemsSkus`) passou para `GET /items/bulk?ids=`
+> (até 20, resposta `[{ id, status_code, body }]`, campos com prefixo `body.`), com o multiget antigo só como última tentativa.
+> Afetava a foto da aba Operação e todas as varreduras que leem os anúncios (conversão, catálogo, notas, margem, promoções).
+>
 > **v62 (2026-12-03):** botão **"Tirar foto agora"** na aba Operação: tira a foto dos anúncios na hora, sem esperar a rodada das 6h.
 > Roda em segundo plano (alguns minutos) e o painel mostra "X de Y anúncios" até terminar e recarregar. Rotas: `POST /api/operacao/foto`
 > (começa) e `GET /api/operacao/foto` (andamento, última foto e último erro).
