@@ -1,5 +1,19 @@
 # tiny-analytics
 
+> **v58 (2026-12-03):** **Aba Operação** — as métricas da "Gestão de anúncios" do ML guardadas por dia. Tabelas novas no
+> banco: `visitas_diarias` (visitas de cada anúncio por dia, gravadas pela varredura de conversão a partir do detalhe diário de 30
+> dias que o ML já devolve) e `fotos_anuncios` (uma foto por anúncio por dia, a partir das 6h de Brasília: preço, preço com promoção,
+> tarifa, frete, "você recebe", custo, estoque, Full/depósito, qualidade e objetivos pendentes de `/item/{id}/performance`,
+> experiência de compra de `/reputation/items/{id}/purchase_experience/integrators`, catálogo ganhando/perdendo).
+> A aba mostra o período (7 ou 30 dias, terminando ontem) contra o anterior — faturamento, pedidos, unidades, ticket, visitas,
+> conversão, líquido e lucro (só onde há custo) —, gráfico de 60 dias, saúde dos anúncios, os que mais faturaram e a lista de
+> **anúncios que precisam de atenção** (sem estoque, estoque acabando, prejuízo, margem baixa, perdendo no catálogo, vendas/visitas/
+> conversão caindo, muita visita e pouca venda, experiência ruim, qualidade baixa), cada um com o que fazer e a evolução por dia.
+> Rotas: `GET /api/operacao?dias=7|30`, `GET /api/operacao/anuncio/:itemId?dias=60`, `/debug/operacao/foto?key=` (tira a foto agora),
+> `/debug/operacao/ml/:itemId?key=` (resposta crua de qualidade e experiência — formato ainda não conferido nesta conta).
+> Ferramentas do Gerente: `operacao_geral` e `anuncios_precisando_atencao`. Limites por variável (opcionais): `OPERACAO_QUEDA_PCT=30`,
+> `OPERACAO_MIN_VENDAS=5`, `OPERACAO_MIN_VISITAS=100`, `OPERACAO_ESTOQUE_DIAS=15`, `OPERACAO_QUALIDADE_MIN=70`, `OPERACAO_MARGEM_MIN_PCT=10`.
+>
 > **v57 (2026-11-27):** **Mercado do ML** (fora dos nossos anúncios), para o Gerente IA. Ferramentas novas: `mercado_mais_vendidos`
 > (os 20 mais vendidos de uma categoria, por id ou nome, marcando o que é nosso), `mercado_tendencias` (o que estão buscando na
 > semana), `mercado_concorrencia` (todos os vendedores e preços de um produto de catálogo, comparados com o nosso),

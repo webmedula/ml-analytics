@@ -136,6 +136,19 @@ export interface MlItemAttributes {
   condition?: string;
 }
 
+/**
+ * v58: qualidade do anuncio (a nota de 0 a 100 da "Gestao de anuncios", com os objetivos pendentes).
+ * Formato real ainda nao conferido nesta conta: /debug/operacao/ml/:itemId mostra a resposta crua.
+ */
+export async function getItemPerformanceRaw(itemId: string): Promise<any> {
+  return mlRequest<any>(`/item/${encodeURIComponent(itemId)}/performance`);
+}
+
+/** v58: experiencia de compra do anuncio ("Muito bem!", "Com problemas"...). */
+export async function getPurchaseExperienceRaw(itemId: string): Promise<any> {
+  return mlRequest<any>(`/reputation/items/${encodeURIComponent(itemId)}/purchase_experience/integrators?locale=pt_BR`);
+}
+
 /** Multiget de atributos de varios itens (o ML aceita ate 20 ids por chamada em /items?ids=). */
 export async function getItemsAttributes(ids: string[]): Promise<MlItemAttributes[]> {
   const attrs = 'id,title,price,currency_id,status,catalog_listing,catalog_product_id,permalink,sold_quantity,available_quantity,seller_id,date_created,health,listing_type_id,category_id,shipping,condition';
@@ -277,8 +290,8 @@ export async function getCatalogProduct(productId: string): Promise<any> {
  * por anuncio, mas confiavel). A chamada com last=30&unit=day ja traz o detalhe diario dos 30
  * dias: somamos tudo pra 30d e so os ultimos 7 dias pra 7d. Retorna itemId -> { v30, v7 }.
  */
-export async function getVisitsWindows(ids: string[]): Promise<Map<string, { v30: number; v7: number }>> {
-  const out = new Map<string, { v30: number; v7: number }>();
+export async function getVisitsWindows(ids: string[]): Promise<Map<string, { v30: number; v7: number; dias?: Array<{ data: string; visitas: number }> }>> {
+  const out = new Map<string, { v30: number; v7: number; dias?: Array<{ data: string; visitas: number }> }>();
   const corte7 = Date.now() - 7 * 24 * 60 * 60 * 1000;
   for (const id of ids) {
     try {
@@ -291,7 +304,11 @@ export async function getVisitsWindows(ids: string[]): Promise<Map<string, { v30
         const t = new Date(r.date).getTime();
         if (Number.isFinite(t) && t >= corte7) v7 += Number(r.total ?? 0);
       }
-      out.set(id, { v30, v7 });
+      // v58: o detalhe dia a dia vai para o banco (visitas_diarias) — base do funil por dia.
+      const dias = results
+        .filter((r) => typeof r?.date === 'string' && r.date.length >= 10)
+        .map((r) => ({ data: String(r.date).slice(0, 10), visitas: Number(r.total ?? 0) || 0 }));
+      out.set(id, { v30, v7, dias });
     } catch (err: any) {
       logger.warn(`[VISITAS] Falha nas visitas do item ${id}:`, err?.message || err);
     }

@@ -87,6 +87,14 @@
   tr.item-head td { background: var(--panel-2); border-bottom: 1px solid var(--border); }
   tr.promo-row td:first-child { padding-left: 22px; }
   .table-scroll { overflow-x: auto; }
+  .tag.alta { background: rgba(239,68,68,.15); color: var(--red); }
+  .tag.media { background: rgba(234,179,8,.15); color: var(--yellow); }
+  .tag.baixa { background: var(--panel-2); color: var(--text-dim); }
+  .op-motivo { margin: 2px 0; font-size: 13px; }
+  .op-motivo .acao { color: var(--text-dim); font-size: 12px; }
+  .op-evol { display: flex; gap: 22px; flex-wrap: wrap; padding: 6px 0; }
+  .op-evol div { font-size: 12px; color: var(--text-dim); }
+  .panel h2.op-sec { margin-top: 26px; }
 </style>
 </head>
 <body>
@@ -105,6 +113,7 @@
 <main>
   <div class="tabs" id="tabs">
     <button class="tab active" data-aba="hoje" onclick="setAba('hoje')">Hoje</button>
+    <button class="tab" data-aba="operacao" onclick="setAba('operacao')">Operação</button>
     <button class="tab" data-aba="desempenho" onclick="setAba('desempenho')">Desempenho</button>
     <button class="tab" data-aba="reposicao" onclick="setAba('reposicao')">Reposição</button>
     <button class="tab" data-aba="promocoes" onclick="setAba('promocoes')">Promoções</button>
@@ -144,6 +153,22 @@
       <div class="row" id="detailControls"></div>
     </div>
     <div id="detailBody"></div>
+  </section>
+
+  <section class="panel aba-operacao" style="display:none">
+    <div class="detail-head">
+      <h2 style="margin:0">Operação no Mercado Livre</h2>
+      <div class="row" id="opControls"></div>
+    </div>
+    <div id="opBody"><div class="muted">Abra a aba para carregar.</div></div>
+  </section>
+
+  <section class="panel aba-operacao" style="display:none">
+    <div class="detail-head">
+      <h2 style="margin:0">Anúncios que precisam de atenção</h2>
+      <div class="row" id="opAtencaoControls"></div>
+    </div>
+    <div id="opAtencao"></div>
   </section>
 
   <section class="panel aba-desempenho" style="display:none">
@@ -246,12 +271,14 @@ function setAba(nova) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.aba === nova));
   document.getElementById('visaoPanel').style.display = nova === 'hoje' ? '' : 'none';
   document.getElementById('detailPanel').style.display = nova === 'hoje' ? '' : 'none';
+  document.querySelectorAll('.aba-operacao').forEach(el => { el.style.display = nova === 'operacao' ? '' : 'none'; });
   document.querySelector('.aba-desempenho').style.display = nova === 'desempenho' ? '' : 'none';
   document.querySelector('.aba-reposicao').style.display = nova === 'reposicao' ? '' : 'none';
   document.querySelector('.aba-promocoes').style.display = nova === 'promocoes' ? '' : 'none';
   document.querySelector('.aba-acompanhamento').style.display = nova === 'acompanhamento' ? '' : 'none';
   document.querySelector('.aba-custos').style.display = nova === 'custos' ? '' : 'none';
   document.querySelector('.aba-compras').style.display = nova === 'compras' ? '' : 'none';
+  if (nova === 'operacao') carregarOperacao();
   if (nova === 'desempenho') renderDesempenho();
   if (nova === 'reposicao') renderReposicao();
   if (nova === 'promocoes') carregarPromocoes();
@@ -695,6 +722,151 @@ async function carregarSerie(itemId) {
     seriesCache[itemId] = [];
     renderDesempenho();
   }
+}
+
+
+// --- aba OPERAÇÃO (v58) ---
+// Painel geral (período contra o anterior, terminando ontem) + anúncios que precisam de atenção.
+let operacao = null;
+let opDias = 7;
+let opMotivo = '';
+let opChart = null;
+const opEvolucao = {}; // itemId -> evolução carregada sob demanda
+const ROTULO_MOTIVO = {
+  sem_estoque: 'Sem estoque', estoque_acabando: 'Estoque acabando', margem_negativa: 'Prejuízo', margem_baixa: 'Margem baixa',
+  perdendo_catalogo: 'Perdendo no catálogo', vendas_caindo: 'Vendas caindo', visitas_caindo: 'Visitas caindo',
+  conversao_caindo: 'Conversão caindo', conversao_baixa: 'Muita visita, pouca venda', experiencia_ruim: 'Experiência ruim',
+  qualidade_baixa: 'Qualidade baixa',
+};
+function opMoney(n) { return n == null ? '—' : 'R$ ' + Number(n).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function opMoneyK(n) { return n == null ? '—' : Math.abs(n) >= 1000 ? 'R$ ' + Math.round(n).toLocaleString('pt-BR') : opMoney(n); }
+function fmtN(n) { return n == null ? '—' : Number(n).toLocaleString('pt-BR'); }
+function fmtDia(d) { return d ? d.slice(8, 10) + '/' + d.slice(5, 7) : ''; }
+
+async function carregarOperacao() {
+  const el = document.getElementById('opBody');
+  if (!operacao) el.innerHTML = '<div class="muted">Carregando…</div>';
+  try {
+    operacao = await api('/api/operacao?dias=' + opDias);
+    renderOperacao();
+  } catch (e) {
+    el.innerHTML = '<div class="insight bad">Não foi possível carregar: ' + esc(e.message) + '</div>';
+  }
+}
+function setOpDias(d) { opDias = d; carregarOperacao(); }
+function setOpMotivo(m) { opMotivo = opMotivo === m ? '' : m; renderOpAtencao(); }
+
+function opKpi(t, atual, anterior, fmt, sub, inverso) {
+  const d = (atual == null || anterior == null) ? null : delta(atual, anterior);
+  const dd = inverso && d != null ? -d : d; // custo subindo é ruim: inverte a cor
+  const cor = dd == null ? 'muted' : dd > 0 ? 'delta-up' : dd < 0 ? 'delta-down' : 'muted';
+  const txt = d == null ? '—' : (d > 0 ? '+' : '') + d.toFixed(1).replace('.', ',') + '%';
+  return '<div class="kpi disabled"><div class="t">' + t + '</div><div class="v">' + fmt(atual) + '</div>' +
+    '<div class="sub"><span class="' + cor + '">' + txt + '</span> vs ' + fmt(anterior) + (sub ? '<br>' + sub : '') + '</div></div>';
+}
+
+function renderOperacao() {
+  const o = operacao; if (!o) return;
+  document.getElementById('opControls').innerHTML =
+    '<button class="chip ' + (opDias === 7 ? 'active' : '') + '" onclick="setOpDias(7)">7 dias</button>' +
+    '<button class="chip ' + (opDias === 30 ? 'active' : '') + '" onclick="setOpDias(30)">30 dias</button>' +
+    '<button class="secondary" onclick="carregarOperacao()">Atualizar</button>';
+  const a = o.atual, p = o.anterior, s = o.saude;
+  const pct = n => n == null ? '—' : String(n).replace('.', ',') + '%';
+  const cards = [
+    opKpi('Faturamento', a.faturamento, p.faturamento, opMoneyK),
+    opKpi('Pedidos', a.pedidos, p.pedidos, fmtN),
+    opKpi('Unidades', a.unidades, p.unidades, fmtN),
+    opKpi('Ticket médio', a.ticketMedio, p.ticketMedio, opMoney),
+    opKpi('Visitas', a.visitas, p.visitas, fmtN),
+    opKpi('Conversão', a.conversao, p.conversao, pct),
+    opKpi('Líquido', a.liquido, p.liquido, opMoneyK, 'depois de tarifas e frete'),
+    opKpi('Lucro', a.lucro, p.lucro, opMoneyK, a.coberturaDoCusto == null ? 'sem custo cadastrado' : 'cobre ' + pct(a.coberturaDoCusto) + ' do faturamento'),
+  ].join('');
+  const saude = [
+    ['Anúncios ativos', fmtN(s.anuncios), ''],
+    ['Qualidade média', s.qualidadeMedia == null ? '—' : s.qualidadeMedia, s.qualidadeBaixa + ' abaixo do mínimo'],
+    ['Experiência com problema', fmtN(s.experienciaComProblema), ''],
+    ['Perdendo no catálogo', fmtN(s.perdendoCatalogo), ''],
+    ['Sem estoque', fmtN(s.semEstoque), ''],
+    ['Estoque', fmtN(s.estoqueDeposito + s.estoqueFull) + ' un.', 'Depósito ' + fmtN(s.estoqueDeposito) + ' · Full ' + fmtN(s.estoqueFull) + (s.valorEmEstoque != null ? '<br>' + opMoney(s.valorEmEstoque) + ' a custo' : '')],
+  ].map(x => '<div class="kpi disabled"><div class="t">' + x[0] + '</div><div class="v">' + x[1] + '</div><div class="sub">' + x[2] + '</div></div>').join('');
+  const top = o.topAnuncios.map(t =>
+    '<tr><td class="title-cell">' + (t.permalink ? '<a href="' + esc(t.permalink) + '" target="_blank" rel="noopener">' + esc(t.titulo || t.itemId) + '</a>' : esc(t.titulo || t.itemId)) + '<div class="muted">' + t.itemId + '</div></td>' +
+    '<td class="num">' + opMoney(t.bruto) + '</td><td class="num">' + fmtDelta(delta(t.bruto, t.brutoAnt)) + '</td>' +
+    '<td class="num">' + fmtN(t.unidades) + '</td><td class="num">' + fmtN(t.visitas) + '</td><td class="num">' + pct(t.conversao) + '</td></tr>').join('');
+  const avisos = (o.avisos || []).map(x => '<div class="insight warn" style="margin-bottom:8px">' + esc(x) + '</div>').join('') +
+    (o.ultimaFalhaDaFoto ? '<div class="insight bad" style="margin-bottom:8px">A última foto dos anúncios falhou: ' + esc(o.ultimaFalhaDaFoto.erro) + '</div>' : '');
+  document.getElementById('opBody').innerHTML = avisos +
+    '<div class="muted" style="margin-bottom:10px">' + fmtDia(o.periodo.de) + ' a ' + fmtDia(o.periodo.ate) + ' comparado com ' + fmtDia(o.periodoAnterior.de) + ' a ' + fmtDia(o.periodoAnterior.ate) + '. O dia de hoje fica de fora porque ainda não terminou.</div>' +
+    '<div class="cards">' + cards + '</div>' +
+    '<h2 class="op-sec">Faturamento e visitas por dia (60 dias)</h2><div class="chartwrap"><canvas id="opChart"></canvas></div>' +
+    '<h2 class="op-sec">Saúde dos anúncios' + (s.fotoDe ? ' <span class="muted" style="text-transform:none">foto de ' + fmtDia(s.fotoDe) + '</span>' : '') + '</h2><div class="cards">' + saude + '</div>' +
+    '<h2 class="op-sec">Anúncios que mais faturaram</h2>' +
+    (top ? '<div class="table-scroll"><table><thead><tr><th>Anúncio</th><th class="num">Faturamento</th><th class="num">vs antes</th><th class="num">Unid.</th><th class="num">Visitas</th><th class="num">Conv.</th></tr></thead><tbody>' + top + '</tbody></table></div>' : '<div class="muted">Sem vendas guardadas no período.</div>');
+  renderOpChart();
+  renderOpAtencao();
+}
+
+function renderOpChart() {
+  const ctx = document.getElementById('opChart'); if (!ctx || typeof Chart === 'undefined') return;
+  if (opChart) opChart.destroy();
+  const serie = operacao.serie || [];
+  opChart = new Chart(ctx, {
+    data: {
+      labels: serie.map(d => fmtDia(d.data)),
+      datasets: [
+        { type: 'bar', label: 'Faturamento (R$)', data: serie.map(d => d.bruto), backgroundColor: 'rgba(59,130,246,.55)', yAxisID: 'y' },
+        { type: 'line', label: 'Visitas', data: serie.map(d => d.visitas), borderColor: '#eab308', pointRadius: 0, tension: .3, yAxisID: 'y2' },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { labels: { color: '#9a9fab' } } },
+      scales: {
+        x: { ticks: { color: '#9a9fab', maxTicksLimit: 12 }, grid: { display: false } },
+        y: { ticks: { color: '#9a9fab' }, grid: { color: '#2e323c' } },
+        y2: { position: 'right', ticks: { color: '#9a9fab' }, grid: { display: false } },
+      },
+    },
+  });
+}
+
+function renderOpAtencao() {
+  const o = operacao; if (!o) return;
+  const resumo = o.resumoAtencao || {};
+  document.getElementById('opAtencaoControls').innerHTML = Object.keys(ROTULO_MOTIVO).filter(k => resumo[k]).map(k =>
+    '<button class="chip ' + (opMotivo === k ? 'active' : '') + '" onclick="setOpMotivo(\'' + k + '\')">' + ROTULO_MOTIVO[k] + ' · ' + resumo[k] + '</button>').join('');
+  const lista = o.atencao.filter(l => !opMotivo || l.motivos.some(m => m.codigo === opMotivo));
+  if (!lista.length) { document.getElementById('opAtencao').innerHTML = '<div class="muted" style="padding:12px 0">Nenhum anúncio precisando de atenção' + (opMotivo ? ' neste motivo' : '') + '.</div>'; return; }
+  const pct = n => n == null ? '—' : String(n).replace('.', ',') + '%';
+  const rows = lista.slice(0, 200).map(l => {
+    const nome = l.permalink ? '<a href="' + esc(l.permalink) + '" target="_blank" rel="noopener">' + esc(l.titulo || l.itemId) + '</a>' : esc(l.titulo || l.itemId);
+    const motivos = l.motivos.map(m => '<div class="op-motivo"><span class="tag ' + m.gravidade + '">' + (ROTULO_MOTIVO[m.codigo] || m.codigo) + '</span> ' + esc(m.texto) + '<div class="acao">' + esc(m.acao) + '</div></div>').join('');
+    const ev = opEvolucao[l.itemId];
+    const evol = ev ? (ev.erro ? '<span class="muted">sem histórico</span>' : '<div class="op-evol">' +
+        '<div>Vendas/dia<br>' + sparkline(ev.porDia.map(d => d.unidades), 110, 26) + '</div>' +
+        '<div>Visitas/dia<br>' + sparkline(ev.porDia.map(d => d.visitas), 110, 26) + '</div>' +
+        (ev.fotos.length > 1 ? '<div>Você recebe<br>' + sparkline(ev.fotos.map(f => f.voceRecebe || 0), 110, 26) + '</div><div>Qualidade<br>' + sparkline(ev.fotos.map(f => f.qualidade || 0), 110, 26) + '</div><div>Estoque<br>' + sparkline(ev.fotos.map(f => f.estoque || 0), 110, 26) + '</div>' : '<div>preço, qualidade e estoque: a evolução aparece conforme as fotos diárias se acumulam</div>') +
+      '</div>')
+      : '<button class="secondary" style="padding:3px 8px;font-size:11px" onclick="carregarEvolucao(\'' + l.itemId + '\')">ver evolução</button>';
+    return '<tr><td class="title-cell" style="white-space:normal">' + nome + '<div class="muted">' + l.itemId + (l.sku ? ' · ' + esc(l.sku) : '') + '</div>' + evol + '</td>' +
+      '<td>' + motivos + '</td>' +
+      '<td class="num">' + fmtN(l.unidades) + '<div class="muted">antes ' + fmtN(l.unidadesAnt) + '</div></td>' +
+      '<td class="num">' + fmtN(l.visitas) + '<div class="muted">antes ' + fmtN(l.visitasAnt) + '</div></td>' +
+      '<td class="num">' + pct(l.conversao) + '<div class="muted">antes ' + pct(l.conversaoAnt) + '</div></td>' +
+      '<td class="num">' + fmtN(l.estoque) + '<div class="muted">' + (l.logistica === 'full' ? 'Full' : l.logistica ? 'Depósito' : '') + '</div></td>' +
+      '<td class="num">' + opMoney(l.voceRecebe) + '<div class="muted">custo ' + opMoney(l.custo) + '</div></td>' +
+      '<td class="num">' + (l.qualidade == null ? '—' : l.qualidade) + '<div class="muted">' + esc(l.experiencia || '') + '</div></td></tr>';
+  }).join('');
+  document.getElementById('opAtencao').innerHTML = '<div class="muted">' + lista.length + ' anúncio(s), o mais grave primeiro. Vendas, visitas e conversão: últimos ' + o.dias + ' dias contra os ' + o.dias + ' anteriores.</div>' +
+    '<div class="table-scroll"><table><thead><tr><th>Anúncio</th><th>O que está acontecendo</th><th class="num">Vendas</th><th class="num">Visitas</th><th class="num">Conv.</th><th class="num">Estoque</th><th class="num">Você recebe</th><th class="num">Qualidade</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+}
+
+async function carregarEvolucao(itemId) {
+  try { opEvolucao[itemId] = await api('/api/operacao/anuncio/' + encodeURIComponent(itemId) + '?dias=60'); }
+  catch (e) { opEvolucao[itemId] = { erro: e.message }; }
+  renderOpAtencao();
 }
 
 

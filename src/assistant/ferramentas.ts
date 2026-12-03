@@ -10,6 +10,7 @@ import { serieDoAnuncio, vendasPorDia, variacao } from '../core/history';
 import { consultar, descreverEsquema } from '../db/banco';
 import { filtrarPromocoes } from '../core/promocoesConsulta';
 import { promocoesVencendo } from '../core/promocoesAcompanhamentoConsulta';
+import { consultarOperacao } from '../core/operacao';
 import { consultaBusca, consultaConcorrencia, consultaMaisVendidos, consultaRadar, consultaTendencias } from '../core/mercado';
 
 /**
@@ -258,6 +259,33 @@ export const FERRAMENTAS: DefinicaoDeFerramenta[] = [
       'de mais vendidos (subiu/caiu/saiu), quem entrou na lista, quem subiu forte e buscas em alta. resumoEmTexto vem pronto. ' +
       'A foto e tirada toda segunda de manha; use para "o que mudou no mercado?".',
     input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'operacao_geral',
+    description:
+      'OPERACAO (v58): painel geral da loja no ML num periodo (7 ou 30 dias, terminando ontem) contra o periodo anterior: ' +
+      'faturamento, pedidos, unidades, ticket medio, visitas, conversao, comissao, frete, liquido e lucro (so onde ha custo). ' +
+      'Traz tambem a saude dos anuncios (qualidade media, experiencia com problema, perdendo no catalogo, sem estoque, ' +
+      'estoque Full x deposito) e quantos anuncios estao em cada motivo de atencao. Use para "como foi a semana/o mes?".',
+    input_schema: {
+      type: 'object',
+      properties: { dias: { type: 'integer', description: 'tamanho do periodo: 7 (padrao) ou 30' } },
+    },
+  },
+  {
+    name: 'anuncios_precisando_atencao',
+    description:
+      'OPERACAO (v58): anuncios que precisam de atencao, o mais grave primeiro, com o motivo e o que fazer. Motivos: ' +
+      'sem_estoque, estoque_acabando, margem_negativa, margem_baixa, perdendo_catalogo, vendas_caindo, visitas_caindo, ' +
+      'conversao_caindo, conversao_baixa, experiencia_ruim, qualidade_baixa. Compara o periodo (7 ou 30 dias) com o anterior.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        dias: { type: 'integer', description: '7 (padrao) ou 30' },
+        motivo: { type: 'string', description: 'filtra por um dos motivos acima' },
+        limite: { type: 'integer', description: 'quantos anuncios (1 a 30, padrao 10)' },
+      },
+    },
   },
 ];
 
@@ -510,6 +538,30 @@ export async function executarFerramenta(nome: string, entrada: any): Promise<un
 
     case 'mercado_radar':
       return consultaRadar();
+
+    case 'operacao_geral': {
+      const r = consultarOperacao(limitar(entrada?.dias, 7, 90));
+      return {
+        periodo: r.periodo, periodoAnterior: r.periodoAnterior, atual: r.atual, anterior: r.anterior,
+        saude: r.saude, motivosDeAtencao: r.resumoAtencao, avisos: r.avisos,
+        observacao: 'lucro = faturamento − comissao − frete − custo, apenas nos anuncios com custo; coberturaDoCusto diz quanto do faturamento isso cobre.',
+      };
+    }
+
+    case 'anuncios_precisando_atencao': {
+      const r = consultarOperacao(limitar(entrada?.dias, 7, 90));
+      const motivo = entrada?.motivo ? String(entrada.motivo) : null;
+      const lista = motivo ? r.atencao.filter((l) => l.motivos.some((m) => m.codigo === motivo)) : r.atencao;
+      return {
+        periodo: r.periodo, total: lista.length, porMotivo: r.resumoAtencao,
+        anuncios: lista.slice(0, limitar(entrada?.limite, 10, 30)).map((l) => ({
+          itemId: l.itemId, titulo: l.titulo, sku: l.sku, gravidade: l.gravidade,
+          motivos: l.motivos.map((m) => `${m.texto} → ${m.acao}`),
+          unidades: l.unidades, unidadesAnt: l.unidadesAnt, visitas: l.visitas, visitasAnt: l.visitasAnt,
+          estoque: l.estoque, voceRecebe: l.voceRecebe, custo: l.custo,
+        })),
+      };
+    }
 
     case 'esquema_do_banco':
       return {

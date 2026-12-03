@@ -6,6 +6,7 @@ import { getMlAuthStatus } from '../ml/mlOauthClient';
 import { getItemsAttributes, getSalesByItem, getSellerItemIds, getVisitsWindows } from '../ml/mlClient';
 import { gravarDia, podar, SnapshotDiario } from './history';
 import { ratearFrete, resolverFretes } from './shippingCosts';
+import { gravarVisitasDiarias, type VisitaDoDia } from '../db/banco';
 
 /**
  * Conversao por anuncio = unidades vendidas / visitas, em duas janelas (30 e 7 dias).
@@ -155,6 +156,15 @@ async function doScan(): Promise<ConversionResult> {
     getSalesByItem(30),
   ]);
   const vendasMap = vendas.porItem;
+
+  // v58: visitas por dia no banco (aba Operacao). Sem banco, a conversao segue igual.
+  try {
+    const linhas: VisitaDoDia[] = [];
+    for (const [itemId, v] of visitasMap) for (const d of v.dias ?? []) linhas.push({ data: d.data, itemId, visitas: d.visitas });
+    gravarVisitasDiarias(linhas);
+  } catch (err: any) {
+    logger.warn('[CONVERSAO] Visitas por dia nao gravadas no banco:', err?.message || err);
+  }
 
   // FRETE: agrupa as linhas por envio, resolve o custo (cache + teto por varredura) e rateia
   // proporcionalmente ao valor de cada linha. Sem isso, "liquido" ignora o que costuma ser o maior

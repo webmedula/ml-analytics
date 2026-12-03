@@ -32,7 +32,7 @@ const backupKeyEnv = envDeUmDestes(['BACKUP_API_KEY', 'BACKUP_PANEL_API_KEY', 'P
 
 export const config = {
   /** Versao — atualize a cada release. Exibida no cabecalho e em /health, sempre vinda do SERVIDOR. */
-  appVersion: 'analytics v57 (2026-11-27)',
+  appVersion: 'analytics v58 (2026-12-03)',
 
   port: Number(process.env.PORT || 3010),
   serviceApiKey: process.env.SERVICE_API_KEY || '',
@@ -147,6 +147,20 @@ export const config = {
   telegramChatIds: (process.env.TELEGRAM_CHAT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean),
   /** Endereco publico deste servico — usado pra registrar o webhook no Telegram. */
   baseUrl: (process.env.BASE_URL || '').replace(/\/+$/, ''),
+
+  // --- v58: aba Operacao (metricas dos anuncios por dia) ---
+  /** Queda (%) de vendas, visitas ou conversao, contra o periodo anterior, que poe o anuncio na lista de atencao. */
+  operacaoQuedaPct: inteiroPositivo(process.env.OPERACAO_QUEDA_PCT, 30),
+  /** Minimo de unidades no periodo anterior para a queda de vendas contar (evita alarme de 2 para 1). */
+  operacaoMinVendas: inteiroPositivo(process.env.OPERACAO_MIN_VENDAS, 5),
+  /** Minimo de visitas para a queda de visitas ou de conversao contar. */
+  operacaoMinVisitas: inteiroPositivo(process.env.OPERACAO_MIN_VISITAS, 100),
+  /** Estoque para menos que estes dias de venda = estoque acabando. */
+  operacaoEstoqueDias: inteiroPositivo(process.env.OPERACAO_ESTOQUE_DIAS, 15),
+  /** Qualidade do anuncio (0-100) abaixo disto entra na lista. */
+  operacaoQualidadeMin: inteiroPositivo(process.env.OPERACAO_QUALIDADE_MIN, 70),
+  /** Sobra por venda (voce recebe − custo) abaixo deste % do preco = margem baixa. */
+  operacaoMargemMinPct: inteiroPositivo(process.env.OPERACAO_MARGEM_MIN_PCT, 10),
 
   /** De quanto em quanto tempo a base local e alimentada com o que as varreduras acharam. */
   sincronizacaoIntervaloHoras: Number(process.env.SINCRONIZACAO_INTERVALO_HORAS || 6),
