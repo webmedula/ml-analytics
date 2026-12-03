@@ -1,5 +1,9 @@
 # tiny-analytics
 
+> **v62 (2026-12-03):** botão **"Tirar foto agora"** na aba Operação: tira a foto dos anúncios na hora, sem esperar a rodada das 6h.
+> Roda em segundo plano (alguns minutos) e o painel mostra "X de Y anúncios" até terminar e recarregar. Rotas: `POST /api/operacao/foto`
+> (começa) e `GET /api/operacao/foto` (andamento, última foto e último erro).
+>
 > **v61 (2026-12-03):** a foto diária da aba Operação falhava com "Resource deprecated - client no longer allowed to consume
 > this resource": o ML passou a recusar campo(s) no multiget `/items?ids=` (suspeito: `health`). `getItemsAttributes` agora tenta
 > com todos os campos, depois sem `health`, depois sem filtro (mesma saída que a v53 deu ao SKU). A foto diz a etapa no erro e,

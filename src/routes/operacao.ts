@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
-import { consultarOperacao, evolucaoDoAnuncio, sondarAnuncio, tirarFotoDaOperacao } from '../core/operacao';
+import { consultarOperacao, estadoDaFoto, evolucaoDoAnuncio, sondarAnuncio, tirarFotoDaOperacao } from '../core/operacao';
+import { getMlAuthStatus } from '../ml/mlOauthClient';
 
 /**
  * v58: aba Operacao.
@@ -26,6 +27,17 @@ export async function operacaoRoutes(app: FastifyInstance): Promise<void> {
     const n = Number((req.query as { dias?: string })?.dias);
     return evolucaoDoAnuncio(itemId, Number.isFinite(n) && n > 0 ? n : 60);
   });
+
+  // v62: botao "Tirar foto agora" do painel. Comeca em segundo plano (leva alguns minutos) e devolve o andamento.
+  app.post('/api/operacao/foto', async (_req, reply) => {
+    if (!getMlAuthStatus().authenticated) {
+      reply.code(409);
+      return { mensagem: 'Mercado Livre nao autorizado.' };
+    }
+    tirarFotoDaOperacao().catch(() => undefined); // o erro fica em estadoDaFoto().ultimaFalha
+    return estadoDaFoto();
+  });
+  app.get('/api/operacao/foto', async () => estadoDaFoto());
 
   app.get('/debug/operacao/foto', async (_req, reply) => {
     try {
