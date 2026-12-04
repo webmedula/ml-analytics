@@ -35,6 +35,11 @@ export function buildServer() {
   app.register(fastifyStatic, {
     root: path.join(__dirname, '..', 'public'),
     prefix: '/',
+    // v65: o painel (HTML) nunca fica em cache. Depois de um deploy o navegador continuava mostrando
+    // a pagina antiga (com a versao nova no topo, que vem do /health), sem o bloco novo (2026-12-04).
+    setHeaders: (res, caminho) => {
+      if (caminho.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    },
   });
 
   /**
