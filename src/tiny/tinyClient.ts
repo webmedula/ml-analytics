@@ -353,3 +353,66 @@ export async function diagnosticarTiny(): Promise<any> {
     detalheCru,
   };
 }
+
+// ---------- v66: pedidos (para descobrir o produto vinculado a cada anuncio) ----------
+
+/** Pedido do Tiny na listagem: so o que serve para casar com o pedido do ML. */
+export interface PedidoTinyResumo {
+  id: string;
+  /** numero do pedido no canal (ML: id do pedido ou do carrinho) */
+  numerosNoCanal: string[];
+  data: string | null;
+}
+
+/** Normaliza um pedido da listagem, tolerando os nomes que a v3 usa. PURA. */
+export function normalizarPedidoResumo(bruto: any): PedidoTinyResumo | null {
+  const p = bruto?.pedido ?? bruto ?? {};
+  if (p.id == null) return null;
+  const e = p.ecommerce ?? {};
+  const numeros = [e.numeroPedidoEcommerce, e.numeroPedidoCanalVenda, p.numeroPedidoEcommerce, p.numeroPedidoCanalVenda]
+    .map((v) => (v == null ? '' : String(v).trim()))
+    .filter((v) => v.length > 0);
+  return { id: String(p.id), numerosNoCanal: [...new Set(numeros)], data: p.dataCriacao ?? p.data ?? null };
+}
+
+/** Lista pedidos do Tiny entre duas datas (AAAA-MM-DD), paginando ate `limite`. */
+export async function listarPedidosTiny(dataInicial: string, dataFinal: string, limite = 5000): Promise<PedidoTinyResumo[]> {
+  const out: PedidoTinyResumo[] = [];
+  const tamanho = 100;
+  let offset = 0;
+  for (;;) {
+    const r = await tinyRequest<any>(`/pedidos?dataInicial=${dataInicial}&dataFinal=${dataFinal}&limit=${tamanho}&offset=${offset}`);
+    const itens: any[] = Array.isArray(r?.itens) ? r.itens : Array.isArray(r) ? r : [];
+    for (const i of itens) { const n = normalizarPedidoResumo(i); if (n) out.push(n); }
+    offset += tamanho;
+    const total = Number(r?.paginacao?.total);
+    if (itens.length < tamanho || out.length >= limite || (Number.isFinite(total) && offset >= total)) break;
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  return out.slice(0, limite);
+}
+
+/** Produto de um item do pedido no Tiny. */
+export interface ProdutoDoPedidoTiny { id: string | null; sku: string | null; descricao: string | null }
+
+/** Produtos distintos dos itens de um pedido do Tiny (detalhe). PURA. */
+export function produtosDoPedido(detalhe: any): ProdutoDoPedidoTiny[] {
+  const p = detalhe?.pedido ?? detalhe ?? {};
+  const itens: any[] = Array.isArray(p.itens) ? p.itens : [];
+  const vistos = new Map<string, ProdutoDoPedidoTiny>();
+  for (const it of itens) {
+    const prod = it?.produto ?? it?.item ?? it ?? {};
+    const id = prod.id != null && String(prod.id).trim() ? String(prod.id).trim() : null;
+    const skuBruto = prod.sku ?? prod.codigo ?? null;
+    const sku = skuBruto != null && String(skuBruto).trim() ? String(skuBruto).trim() : null;
+    const chave = id ?? (sku ? 'sku:' + sku.toUpperCase() : null);
+    if (!chave || vistos.has(chave)) continue;
+    vistos.set(chave, { id, sku, descricao: prod.descricao ?? null });
+  }
+  return [...vistos.values()];
+}
+
+/** Detalhe de um pedido do Tiny (traz os itens com o produto do Tiny). */
+export async function lerPedidoTiny(id: string | number): Promise<any> {
+  return tinyRequest<any>(`/pedidos/${encodeURIComponent(String(id))}`);
+}

@@ -1,8 +1,10 @@
 import { obterCustos } from './custos';
-import { classificarCusto, comCustoManual, LacunaDoAnuncio, resumirLacunas, ResumoDeLacunas } from './margem';
+import { classificarComVinculo, comCustoManual, LacunaDoAnuncio, resumirLacunas, ResumoDeLacunas } from './margem';
 import { listarManuais } from './custosManuais';
 import { getItemsSkus, getSalesByItem, getSellerItemIds } from '../ml/mlClient';
 import { logger } from '../logger';
+import { chaveSku } from './custos';
+import { agendarVinculos, obterVinculos, statusVinculos, type StatusVinculos } from './vinculosTiny';
 
 /**
  * Varredura que junta anuncio (ML), custo (Tiny) e venda (ML) num unico mapa.
@@ -18,6 +20,14 @@ export interface ResultadoMargem {
   resumo: ResumoDeLacunas;
   anuncios: LacunaDoAnuncio[];
   custoDoTiny: { produtosLidos: number; skusComCusto: number; skusSemCusto: number; atualizadoEm: string };
+  /** v66: anuncios cujo custo veio do produto vinculado no Tiny (e o estado da busca desses vinculos) */
+  vinculos?: StatusVinculos & { usados: number };
+}
+
+/** v66: quem quer saber quando os vinculos do Tiny mudaram a margem (diagnostico, fichas). */
+const ouvintes: Array<() => void | Promise<void>> = [];
+export function quandoMargemMudar(f: () => void | Promise<void>): void {
+  ouvintes.push(f);
 }
 
 let cache: ResultadoMargem | null = null;
@@ -61,20 +71,40 @@ export function reaplicarCustosManuais(): ResultadoMargem | null {
   return cache;
 }
 
-export async function refreshMargem(maxAnuncios = 500, dias = 30): Promise<ResultadoMargem> {
+/** v66: reclassifica a ultima varredura com os vinculos do Tiny atuais (sem ir ao ML de novo). */
+export async function reaplicarVinculos(): Promise<ResultadoMargem | null> {
+  if (!cache) return null;
+  const custos = await obterCustos();
+  const semCusto = new Set(custos.semCusto);
+  const vinculos = obterVinculos();
+  const manuais = listarManuais();
+  const anuncios = cache.anuncios.map((a) => {
+    const skuDoMl = a.skuDoMl !== undefined ? a.skuDoMl : a.sku;
+    const c = classificarComVinculo(skuDoMl, vinculos[a.itemId], custos.custos, semCusto);
+    return comCustoManual({ ...a, ...c, skuDoMl, estadoTiny: undefined, custoTiny: undefined, custoOrigem: undefined }, manuais);
+  });
+  cache = { ...cache, anuncios, resumo: resumirLacunas(anuncios), vinculos: { ...statusVinculos(), usados: anuncios.filter((a) => a.vinculadoNoTiny).length } };
+  logger.info(`[MARGEM] vinculos do Tiny reaplicados: ${cache.vinculos!.usados} anuncio(s) com o produto vinculado.`);
+  for (const f of ouvintes) { try { await f(); } catch (err: any) { logger.warn('[MARGEM] ouvinte:', err?.message || err); } }
+  return cache;
+}
+
+export async function refreshMargem(maxAnuncios = 500, dias = 30, forcarVinculos = false): Promise<ResultadoMargem> {
   // v53: cada etapa diz o nome quando falha (antes vinha so a mensagem crua do ML, sem saber de onde).
   const ids = await etapa('lista de anuncios do ML', () => getSellerItemIds(maxAnuncios, false));
   const skus = await etapa('SKU dos anuncios no ML', () => getItemsSkus(ids));
   skusCache = { atualizadoEm: new Date().toISOString(), anuncios: [...skus.entries()].map(([itemId, x]) => ({ itemId, sku: x.sku, titulo: x.title ?? '' })) };
   const custos = await etapa('custo no Tiny', () => obterCustos());
-  const { porItem } = await etapa('vendas dos ultimos dias no ML', () => getSalesByItem(dias));
+  const { porItem, linhas } = await etapa('vendas dos ultimos dias no ML', () => getSalesByItem(dias));
 
   const semCusto = new Set(custos.semCusto);
   const manuais = listarManuais();
+  const vinculos = obterVinculos();
   const anuncios: LacunaDoAnuncio[] = [];
 
   for (const [itemId, info] of skus.entries()) {
-    const { estado, custo } = classificarCusto(info.sku, custos.custos, semCusto);
+    // v66: o custo e o do produto VINCULADO ao anuncio no Tiny, nao o do SKU escrito no anuncio
+    const { estado, custo, sku, vinculadoNoTiny } = classificarComVinculo(info.sku, vinculos[itemId], custos.custos, semCusto);
     const v = porItem.get(itemId);
     // Liquido = bruto - comissao - frete. O mesmo numero que a aba Desempenho usa; margem so
     // acrescenta a mercadoria. Manter a conta em UM lugar evita dois "liquidos" diferentes no painel.
@@ -83,7 +113,9 @@ export async function refreshMargem(maxAnuncios = 500, dias = 30): Promise<Resul
     anuncios.push(comCustoManual({
       itemId,
       titulo: info.title || '',
-      sku: info.sku,
+      sku,
+      skuDoMl: info.sku,
+      vinculadoNoTiny,
       origemDoSku: info.origem,
       estado,
       custo,
@@ -109,9 +141,18 @@ export async function refreshMargem(maxAnuncios = 500, dias = 30): Promise<Resul
       skusSemCusto: custos.semCusto.length,
       atualizadoEm: custos.atualizadoEm,
     },
+    vinculos: { ...statusVinculos(), usados: anuncios.filter((a) => a.vinculadoNoTiny).length },
   };
 
   cache = resultado;
+
+  // v66: descobre (em segundo plano) o produto vinculado no Tiny dos anuncios que venderam; quando acaba, reclassifica.
+  const conhecidos = new Set([...Object.keys(custos.custos), ...custos.semCusto]);
+  const prioridade = anuncios.filter((a) => (a.unidades || 0) > 0).map((a) => a.itemId);
+  agendarVinculos(linhas, prioridade, async (mudou) => { if (mudou) await reaplicarVinculos(); }, {
+    forcar: forcarVinculos,
+    skuConhecido: (s) => { const k = chaveSku(s); return !!k && conhecidos.has(k); },
+  });
   logger.info(
     `[MARGEM] ${anuncios.length} anuncios; cobertura ${resultado.resumo.cobertura}% ` +
     `(${resultado.resumo.coberturaPorLiquido}% do faturamento).`,

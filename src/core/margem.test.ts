@@ -72,7 +72,7 @@ describe('lacunasParaCsv', () => {
     ]);
     const linha = csv.split('\r\n')[1];
     expect(linha).toContain('"Kit 3 ""tamanhos""; 300un"');
-    expect(csv.split('\r\n')[0].split(';')).toHaveLength(9);
+    expect(csv.split('\r\n')[0].split(';')).toHaveLength(10);
   });
 
   it('leva BOM pro Excel em portugues abrir com acento', () => {

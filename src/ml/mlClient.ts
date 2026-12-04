@@ -367,6 +367,8 @@ export interface LinhaDePedido {
   // transforma isso em historico de verdade — e sem chamada extra, porque o pedido ja veio inteiro.
   /** id do pedido: junto com itemId, e a chave que evita gravar a mesma venda duas vezes */
   orderId?: string;
+  /** v66: carrinho do ML (varios pedidos numa compra). O Tiny as vezes guarda o pack no lugar do pedido. */
+  packId?: string | null;
   dataCriacao?: string;
   status?: string;
   /** o ML manda o SKU dentro do item do pedido — de graca, sem consultar o anuncio */
@@ -444,6 +446,7 @@ export async function getSalesByItem(dias = 30): Promise<{ porItem: Map<string, 
         linhas.push({
           shipmentId, itemId: id, valor: bruto, dentro7,
           orderId: String(o.id),
+          packId: o?.pack_id != null ? String(o.pack_id) : null,
           dataCriacao: o.date_created,
           status: String(o.status ?? ''),
           sku: it?.item?.seller_sku ?? it?.item?.seller_custom_field ?? null,
