@@ -24,7 +24,7 @@ export class AdesaoBloqueada extends Error {}
 
 /** Tipos que a adesao suporta e o que cada um precisa. */
 type Modo = 'oferta_pronta' | 'preco' | 'preco_e_estoque' | 'so_campanha' | 'relampago_coparticipada';
-const MODO_DO_TIPO: Record<string, Modo> = {
+export const MODO_DO_TIPO: Record<string, Modo> = {
   SMART: 'oferta_pronta',
   PRICE_MATCHING: 'oferta_pronta',
   PRICE_MATCHING_MELI_ALL: 'oferta_pronta',
@@ -265,6 +265,8 @@ export interface RegistroAdesao {
   corpo: Record<string, unknown>;
   precoFinal: number | null;
   status: 'sucesso' | 'erro';
+  /** v64: quem pediu a adesao. Ausente em registro antigo = painel. */
+  origem?: 'painel' | 'automatico';
   respostaMl: unknown;
   erro: string | null;
 }
@@ -285,14 +287,14 @@ function gravar(r: RegistroAdesao): void {
   fs.renameSync(tmp, config.promocoesHistoricoPath);
 }
 
-export async function aderir(token: string): Promise<RegistroAdesao> {
+export async function aderir(token: string, origem: 'painel' | 'automatico' = 'painel'): Promise<RegistroAdesao> {
   if (!config.promocoesEnabled) throw new AdesaoBloqueada('Adesao desligada. Ligue PROMOCOES_ENABLED=true no servico para aderir.');
   limparExpiradas();
   const sim = simulacoes.get(token);
   if (!sim) throw new AdesaoBloqueada('Simulacao expirada ou inexistente. Simule de novo.');
   simulacoes.delete(token); // um token, uma adesao: clique duplo nao vira dois POST
 
-  const base = { quando: new Date().toISOString(), itemId: sim.itemId, titulo: sim.titulo, tipo: sim.promocao.tipo, promocaoId: sim.promocao.promocaoId, nome: sim.promocao.nome, corpo: sim.corpo, precoFinal: sim.precoFinal };
+  const base = { quando: new Date().toISOString(), origem, itemId: sim.itemId, titulo: sim.titulo, tipo: sim.promocao.tipo, promocaoId: sim.promocao.promocaoId, nome: sim.promocao.nome, corpo: sim.corpo, precoFinal: sim.precoFinal };
   const corpos = [sim.corpo, ...(sim.alternativas ?? [])];
   const tentativas: { corpo: Record<string, unknown>; resposta: unknown }[] = [];
   let ultimoErro: any = null;

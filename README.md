@@ -72,6 +72,8 @@
 >
 > **v39 (2026-11-04):** "Participar" na aba Promoções simula e adere ali mesmo (antes abria o ml-actions). É a única escrita no ML deste serviço: exige `PROMOCOES_ENABLED=true`, simulação (token de 30 min) e confirmação; histórico em `data/promocoes-adesoes.json`. O Gerente não alcança essas rotas (só chama `/api/assistente/ferramenta/*`). Inclui campanha própria (SELLER_CAMPAIGN). `/debug/promocoes/:itemId` passa a trazer `custosDaVenda` (tarifa e frete grátis no preço de hoje e no cheio) para acertar o "você recebe".
 >
+> **v64 (2026-12-03):** adesão automática na aba Promoções, com duas chaves independentes: **Simulação** (anota o que aderiria e calcula quanto teria ganhado: vendas reais do anúncio na janela da promoção × ganho por venda) e **Aderir sozinho** (adere de verdade, pelo mesmo caminho do Participar, depois de cada varredura). Regra padrão: só adere quando rende ≥ R$ 0,50 a mais por venda que hoje; nunca o que dá prejuízo, não muda o preço, anúncio pausado ou com promoção programada; uma por anúncio; teto por rodada. Estado em `data/promocoes-auto.json`; rotas `/api/promocoes/auto` (GET/POST), `/rodar`, `/zerar-simulacao`. Aderir sozinho continua exigindo `PROMOCOES_ENABLED=true`.
+>
 > **v38 (2026-11-04):** a aba Promoções passa a bater com a tela do ML, conferido no MLB3752079801.
 > Mostra **Ativa** (a que define o preço; o `sale_price` traz `campaign_id` = id da promoção e
 > `promotion_id` = `ref_id` da oferta), **Programada** (status `pending`) e **Nova proposta**. A

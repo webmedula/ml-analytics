@@ -90,6 +90,15 @@
   .op-evol { display: flex; gap: 22px; flex-wrap: wrap; padding: 6px 0; }
   .op-evol div { font-size: 12px; color: var(--text-dim); }
   .panel h2.op-sec { margin-top: 26px; }
+.auto-box { border: 1px solid var(--border, #e2e8f0); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+.auto-cab { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.auto-chaves { display: flex; gap: 10px; flex-wrap: wrap; }
+.auto-chave { flex: 1 1 260px; display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 10px; cursor: pointer; }
+.auto-chave input { margin-top: 3px; width: 18px; height: 18px; }
+.auto-chave.on { border-color: #16a34a; background: rgba(22,163,74,.07); }
+.auto-chave.perigo.on { border-color: #d97706; background: rgba(217,119,6,.08); }
+.auto-vantagem { margin-top: 10px; padding: 10px; border-radius: 8px; background: rgba(22,163,74,.06); }
+.auto-numero { font-size: 26px; font-weight: 700; color: #16a34a; }
 </style>
 </head>
 <body>
@@ -188,6 +197,7 @@
       <h2 style="margin:0">Propostas de promoção do Mercado Livre</h2>
       <div class="row" id="promocoesControls"></div>
     </div>
+    <div id="promoAuto"></div>
     <div id="acompResumo"></div>
     <div id="promocoesBody"></div>
   </section>
@@ -909,6 +919,7 @@ const ehNovo = l => l.vistaPrimeiroEm && (Date.now() - Date.parse(l.vistaPrimeir
 
 async function carregarPromocoes(forcar) {
   const el = document.getElementById('promocoesBody');
+  carregarAuto();
   if (promocoes && !forcar) { renderPromocoes(); carregarAcompanhamento(); return; }
   el.innerHTML = '<div class="muted" style="padding:16px 0;text-align:center">' + (forcar ? 'varrendo todos os anúncios no ML (leva 1 a 3 minutos)...' : 'carregando...') + '</div>';
   try {
@@ -919,6 +930,109 @@ async function carregarPromocoes(forcar) {
   }
   renderPromocoes();
   carregarAcompanhamento();
+}
+
+// --- v64: adesão automática (duas chaves: simulação e aderir sozinho) ---
+let promoAuto = null;
+let promoAutoAberto = false;
+async function carregarAuto() {
+  try { promoAuto = await api('/api/promocoes/auto'); renderAuto(); }
+  catch (e) { document.getElementById('promoAuto').innerHTML = '<div class="insight warn" style="margin-bottom:12px">Adesão automática: ' + esc(e.message) + '</div>'; }
+}
+function chaveHtml(id, ligado, titulo, texto, perigo) {
+  return '<label class="auto-chave' + (ligado ? ' on' : '') + (perigo ? ' perigo' : '') + '"><input type="checkbox" id="' + id + '"' + (ligado ? ' checked' : '') +
+    ' onchange="trocarChave(\'' + id + '\', this.checked)"><span><b>' + titulo + '</b><br><span class="muted">' + texto + '</span></span></label>';
+}
+async function trocarChave(id, valor) {
+  const campo = id === 'autoSimular' ? 'simular' : 'ligado';
+  if (campo === 'ligado' && valor && !confirm('Ligar a adesão automática? O sistema vai entrar sozinho, de verdade, nas promoções que passarem nas regras (isso muda o preço dos anúncios no ML).')) { renderAuto(); return; }
+  try { promoAuto = await apiPost('/api/promocoes/auto', { [campo]: valor }); } catch (e) { alert('Não salvou: ' + e.message); }
+  renderAuto();
+}
+async function salvarRegrasAuto() {
+  const v = id => document.getElementById(id);
+  try {
+    promoAuto = await apiPost('/api/promocoes/auto', {
+      ganhoMinimo: v('autoGanho').value, relampago: v('autoRelampago').checked,
+      aceitarComDesconto: v('autoDesconto').checked, margemMinimaPct: v('autoMargem').value, maxPorRodada: v('autoTeto').value,
+    });
+    renderAuto();
+  } catch (e) { alert('Não salvou: ' + e.message); }
+}
+async function rodarAutoAgora() {
+  document.getElementById('autoRodarBtn').disabled = true;
+  try { promoAuto = await apiPost('/api/promocoes/auto/rodar'); } catch (e) { alert(e.message); }
+  renderAuto();
+}
+async function zerarSimulacaoAuto() {
+  if (!confirm('Zerar a simulação e começar a contar de novo a partir de agora?')) return;
+  try { promoAuto = await apiPost('/api/promocoes/auto/zerar-simulacao'); } catch (e) { alert(e.message); }
+  renderAuto();
+}
+function renderAuto() {
+  const el = document.getElementById('promoAuto');
+  const a = promoAuto;
+  if (!a) { el.innerHTML = ''; return; }
+  const r = a.regras;
+  const v = a.vantagem || { linhas: [] };
+  const ultima = (a.rodadas || [])[0];
+  const fmtN = n => String(Math.round(n * 10) / 10).replace('.', ',');
+  let h = '<div class="auto-box"><div class="auto-cab"><b>🤖 Adesão automática</b>' +
+    '<span class="muted">' + (ultima ? 'última conta ' + fmtHora(ultima.quando) : 'roda depois de cada varredura de promoções') + '</span></div>';
+  h += '<div class="auto-chaves">' +
+    chaveHtml('autoSimular', r.simular, 'Simulação', 'Anota o que o sistema aderiria e quanto você teria ganhado. Não muda nada no ML.') +
+    chaveHtml('autoLigado', r.ligado, 'Aderir sozinho', 'Entra de verdade nas promoções que passam nas regras abaixo.', true) +
+    '</div>';
+  if (r.ligado && !a.escritaHabilitada) h += '<div class="insight warn" style="margin:8px 0">A adesão está ligada aqui, mas a trava PROMOCOES_ENABLED está desligada no serviço: nada será aderido.</div>';
+
+  // Vantagem da simulação
+  if (r.simular || v.propostas) {
+    h += '<div class="auto-vantagem">';
+    if (!v.propostas) {
+      h += '<span class="muted">Simulação ' + (r.simular ? 'ligada' : 'desligada') + (v.simulandoDesde ? ' desde ' + fmtHora(v.simulandoDesde) : '') + '. Ainda nenhuma promoção passou nas regras. A conta roda depois de cada varredura (a cada 6h) ou em "Rodar agora".</span>';
+    } else {
+      h += '<div class="auto-numero">' + fmtMoney(v.teriaGanho) + '</div>' +
+        '<div>a mais que você <b>teria recebido</b> desde ' + fmtHora(v.simulandoDesde || v.linhas[v.linhas.length - 1].decididaEm) + ', em <b>' + fmtN(v.unidades) + '</b> venda(s) · ' +
+        v.propostas + ' promoção(ões) em ' + v.anuncios + ' anúncio(s)' +
+        (v.jaAderidoNaMao ? ' · ' + fmtMoney(v.jaAderidoNaMao) + ' disso você já pegou aderindo na mão' : '') + '</div>' +
+        '<div class="muted">Conta: vendas reais do anúncio enquanto a promoção valeria × quanto ela rende a mais por venda. Supõe o mesmo volume de vendas; com promoção costuma vender mais, então o ganho real tende a ser maior.' +
+        (v.algumaEstimada ? ' Onde não havia vendas no banco, usa a média de 30 dias (marcado com ~).' : '') + '</div>';
+      h += '<details' + (promoAutoAberto ? ' open' : '') + ' ontoggle="promoAutoAberto=this.open"><summary class="muted">Ver as ' + v.propostas + ' promoções que o sistema teria aderido</summary>' +
+        '<div class="table-scroll"><table><thead><tr><th>Anúncio</th><th>Promoção</th><th>Desde</th><th class="num">+ por venda</th><th class="num">Vendas</th><th class="num">Teria ganho</th></tr></thead><tbody>' +
+        v.linhas.map(l => '<tr><td>' + esc(l.titulo || l.itemId) + '<div class="muted">' + esc(l.itemId) + '</div></td>' +
+          '<td>' + esc(l.rotulo) + (l.nome ? '<div class="muted">' + esc(l.nome) + '</div>' : '') + (l.aderidaNaMao ? ' <span class="tag">você aderiu</span>' : '') + '</td>' +
+          '<td>' + fmtData(l.decididaEm) + (l.fim ? '<div class="muted">até ' + fmtData(l.fim) + '</div>' : '') + '</td>' +
+          '<td class="num">' + fmtMoney(l.diferencaPorVenda) + '</td>' +
+          '<td class="num">' + (l.janela ? (l.unidadesEstimadas ? '~' : '') + fmtN(l.unidades) : '<span class="muted">não começou</span>') + '</td>' +
+          '<td class="num"><b>' + fmtMoney(l.teriaGanho) + '</b></td></tr>').join('') +
+        '</tbody></table></div></details>';
+    }
+    h += '</div>';
+  }
+
+  // Última rodada de verdade
+  if (ultima && ultima.ligado && ultima.decisoes.length) {
+    const ROT = { aderiu: '✅ aderiu', recusada: '❌ ML recusou', pulou: '⏭️ pulou', aderiria: 'aderiria' };
+    h += '<details style="margin-top:8px"><summary class="muted">Última rodada: ' + ultima.decisoes.filter(d => d.acao === 'aderiu').length + ' adesão(ões)</summary><div class="table-scroll"><table><tbody>' +
+      ultima.decisoes.map(d => '<tr><td>' + esc(d.titulo || d.itemId) + '<div class="muted">' + esc(d.itemId) + ' · ' + esc(d.rotulo) + '</div></td><td>' + esc(d.motivo) + '</td><td>' + ROT[d.acao] + (d.detalhe ? '<div class="muted">' + esc(d.detalhe) + '</div>' : '') + '</td></tr>').join('') +
+      '</tbody></table></div></details>';
+  }
+  if (ultima && ultima.aviso) h += '<div class="muted" style="margin-top:6px">' + esc(ultima.aviso) + '</div>';
+
+  // Regras
+  h += '<details style="margin-top:8px"><summary class="muted">Regras: adere quando rende pelo menos ' + fmtMoney(r.ganhoMinimo) + ' a mais por venda' +
+      (r.aceitarComDesconto ? ', ou quando reduz mas o lucro fica acima de ' + r.margemMinimaPct + '% do preço' : '') + (r.relampago ? '' : ', sem relâmpago') + '</summary>' +
+    '<div class="row" style="margin:8px 0;gap:14px;flex-wrap:wrap">' +
+      '<label class="muted">Ganho mínimo por venda R$ <input id="autoGanho" class="txt" style="width:70px" value="' + String(r.ganhoMinimo).replace('.', ',') + '"></label>' +
+      '<label class="muted"><input type="checkbox" id="autoRelampago"' + (r.relampago ? ' checked' : '') + '> incluir relâmpago (reserva o estoque mínimo)</label>' +
+      '<label class="muted"><input type="checkbox" id="autoDesconto"' + (r.aceitarComDesconto ? ' checked' : '') + '> aceitar promoção que reduz o que recebo, se o lucro for ≥ <input id="autoMargem" class="txt" style="width:45px" value="' + r.margemMinimaPct + '">% do preço (só com custo no Tiny)</label>' +
+      '<label class="muted">No máximo <input id="autoTeto" class="txt" style="width:45px" value="' + r.maxPorRodada + '"> adesões por rodada</label>' +
+      '<button class="secondary" onclick="salvarRegrasAuto()">Salvar regras</button>' +
+    '</div><div class="muted">Nunca adere: promoção que dá prejuízo, que não muda o preço, anúncio pausado, anúncio que já tem promoção programada. Uma promoção por anúncio, a que mais rende. Antes de aderir, relê a oferta no ML e desiste se o preço tiver piorado.</div></details>';
+  h += '<div class="row" style="margin-top:8px"><button class="secondary" id="autoRodarBtn" onclick="rodarAutoAgora()"' + (a.rodando ? ' disabled' : '') + '>Rodar agora</button>' +
+    (v.propostas ? '<button class="secondary" onclick="zerarSimulacaoAuto()">Zerar simulação</button>' : '') + '</div>';
+  h += '</div>';
+  el.innerHTML = h;
 }
 
 // v47: aba "Acompanhamento" (lê o histórico de fotos e o cache atual; não chama o ML).

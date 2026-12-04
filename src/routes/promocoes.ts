@@ -7,6 +7,7 @@ import { logger } from '../logger';
 import { bancoDisponivel, ultimasFotosDoAnuncio } from '../db/banco';
 import { obterAcompanhamento } from '../core/promocoesAcompanhamentoConsulta';
 import { config } from '../config';
+import { obterAuto, rodarAuto, salvarRegras, zerarSimulacao } from '../core/promocoesAuto';
 import { AdesaoBloqueada, aderir, lerHistoricoAdesoes, listarPromocoes, simularAdesao } from '../core/promocoesAdesao';
 
 /**
@@ -147,4 +148,25 @@ export async function promocoesRoutes(app: FastifyInstance): Promise<void> {
   app.get('/debug/promocoes-adesoes', async () => ({ escritaHabilitada: config.promocoesEnabled, items: lerHistoricoAdesoes().slice(0, 20) }));
 
   app.get('/api/promocoes/adesoes', async () => ({ escritaHabilitada: config.promocoesEnabled, items: lerHistoricoAdesoes() }));
+
+  /** v64: adesao automatica. Regras, ultimas rodadas e a conta de "quanto teria ganhado" no modo simular. */
+  app.get('/api/promocoes/auto', async () => obterAuto());
+
+  /** v64: liga/desliga e regras. Corpo: { simular: bool, ligado: bool, ganhoMinimo, aceitarComDesconto, margemMinimaPct, relampago, maxPorRodada } */
+  app.post('/api/promocoes/auto', async (req) => {
+    const regras = salvarRegras((req.body as any) || {});
+    return { ...obterAuto(), regras };
+  });
+
+  /** v64: roda agora com o cache atual (sem esperar a proxima varredura). */
+  app.post('/api/promocoes/auto/rodar', async (_req, reply) => {
+    if (semMl(reply)) return;
+    const rodada = await rodarAuto('manual');
+    return { rodada, ...obterAuto() };
+  });
+
+  app.post('/api/promocoes/auto/zerar-simulacao', async () => {
+    zerarSimulacao();
+    return obterAuto();
+  });
 }

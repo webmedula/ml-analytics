@@ -1,0 +1,504 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { config } from '../config';
+import { logger } from '../logger';
+import { getMlAuthStatus } from '../ml/mlOauthClient';
+import { comLucro, getFichas, type LucroDaPromocao } from './lucro';
+import { aoTerminarVarredura, chaveDaPromocao, getPromocoes, type LinhaPromocao } from './promocoes';
+import { AdesaoBloqueada, aderir, MODO_DO_TIPO, simularAdesao } from './promocoesAdesao';
+import { diaBrasilia, paraIso } from './promocoesAcompanhamento';
+import { getConversion } from './conversion';
+import { bancoDisponivel, unidadesDoAnuncioNoPeriodo } from '../db/banco';
+
+/**
+ * ADESAO AUTOMATICA A PROMOCOES DO ML (v64).
+ *
+ * Depois de cada varredura de promocoes, escolhe no maximo UMA proposta por anuncio que passa nas
+ * regras. Sao DUAS chaves independentes (pedido do vendedor, 2026-12-03):
+ *  - `simular`: so anota o que teria aderido e calcula quanto teria ganhado (nada muda no ML);
+ *  - `ligado`: adere de verdade.
+ * Cada adesao passa
+ * pelo mesmo caminho do botao Participar: rele a promocao no ML (simularAdesao), confere que o preco
+ * nao piorou desde a varredura e so entao chama aderir(). A trava PROMOCOES_ENABLED continua valendo.
+ *
+ * Regras (decisao do vendedor, editaveis no painel):
+ *  - ganho: so adere se a proposta render pelo menos `ganhoMinimo` a mais por venda do que ele
+ *    recebe hoje (o "vs. hoje" da aba, que ja inclui a parte do ML na promocao ativa). Como nunca
+ *    reduz o que ele recebe, vale tambem para anuncio sem custo cadastrado.
+ *  - desconto com lucro (opcional, `aceitarComDesconto`): aceita proposta que reduz o que ele recebe,
+ *    desde que o lucro por venda fique em pelo menos `margemMinimaPct` do preco. So com custo no Tiny.
+ *  - nunca: proposta que da prejuizo, que nao muda nada (preco acima do de hoje), tipo que o sistema
+ *    nao sabe aderir, anuncio pausado, anuncio que ja tem promocao programada.
+ */
+
+export interface RegrasAuto {
+  /** chave 1: simulacao (anota o que aderiria e a vantagem, sem tocar no ML) */
+  simular: boolean;
+  /** chave 2: adesao automatica de verdade */
+  ligado: boolean;
+  /** R$ a mais por venda, contra hoje, para aderir sozinho */
+  ganhoMinimo: number;
+  aceitarComDesconto: boolean;
+  /** lucro por venda / preco, em %, quando aceitarComDesconto */
+  margemMinimaPct: number;
+  /** incluir relampago (reserva o estoque minimo que o ML pede) */
+  relampago: boolean;
+  /** teto de adesoes por rodada, para um erro de conta nao virar 200 adesoes */
+  maxPorRodada: number;
+}
+
+export const REGRAS_PADRAO: RegrasAuto = {
+  simular: false,
+  ligado: false,
+  ganhoMinimo: 0.5,
+  aceitarComDesconto: false,
+  margemMinimaPct: 15,
+  relampago: true,
+  maxPorRodada: 20,
+};
+
+export type Linha = LinhaPromocao & Partial<LucroDaPromocao>;
+
+export interface Escolha {
+  linha: Linha;
+  motivo: string;
+}
+
+export interface Avaliacao {
+  escolhas: Escolha[];
+  /** motivo -> quantos anuncios com proposta ficaram de fora por ele */
+  pulados: Record<string, number>;
+}
+
+const brl = (v: number) => 'R$ ' + v.toFixed(2).replace('.', ',');
+const ehRelampago = (tipo: string) => /LIGHTNING|DOD/.test(tipo);
+
+/** Por que uma proposta NAO pode ser aderida sozinha, ou null se pode. PURA. */
+export function motivoParaPular(l: Linha, r: RegrasAuto): string | null {
+  if (l.situacao !== 'proposta') return 'nao e proposta';
+  if (l.semEfeito) return 'preco acima do de hoje (nao muda nada)';
+  if (!MODO_DO_TIPO[l.tipo]) return 'tipo que o sistema nao sabe aderir';
+  if (l.statusAnuncio && l.statusAnuncio !== 'active') return 'anuncio nao esta ativo';
+  if (l.precoProposto == null || l.diferencaPorVenda == null) return 'sem conta do quanto recebe';
+  if (l.daPrejuizo === true) return 'da prejuizo';
+  if (ehRelampago(l.tipo) && !r.relampago) return 'relampago desligada nas regras';
+  if (l.diferencaPorVenda >= r.ganhoMinimo) return null;
+  if (r.aceitarComDesconto) {
+    if (l.lucroPorVenda == null) return 'reduz o que voce recebe e nao tem custo cadastrado';
+    const margem = (l.lucroPorVenda / l.precoProposto) * 100;
+    if (margem >= r.margemMinimaPct) return null;
+    return 'lucro abaixo da margem minima';
+  }
+  return l.diferencaPorVenda > 0 ? 'ganho abaixo do minimo' : 'reduz o que voce recebe';
+}
+
+function motivoParaAderir(l: Linha): string {
+  const d = l.diferencaPorVenda ?? 0;
+  if (d > 0) return `rende ${brl(d)} a mais por venda`;
+  const margem = l.lucroPorVenda != null && l.precoProposto ? ` (lucro ${brl(l.lucroPorVenda)}, ${((l.lucroPorVenda / l.precoProposto) * 100).toFixed(1).replace('.', ',')}% do preco)` : '';
+  return `reduz ${brl(Math.abs(d))} por venda, mas o lucro segura${margem}`;
+}
+
+/**
+ * Escolhe o que aderir. PURA. Uma proposta por anuncio (a de maior ganho por venda): o ML aplica o
+ * menor preco entre as promocoes, entao entrar em duas so faria valer a pior para o vendedor.
+ * `evitar`: chaves que o ML recusou ha pouco (nao insiste toda rodada).
+ */
+export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<string> = new Set()): Avaliacao {
+  const porItem = new Map<string, Linha[]>();
+  for (const l of linhas) {
+    if (!porItem.has(l.itemId)) porItem.set(l.itemId, []);
+    porItem.get(l.itemId)!.push(l);
+  }
+  const escolhas: Escolha[] = [];
+  const pulados: Record<string, number> = {};
+  const pular = (m: string) => (pulados[m] = (pulados[m] ?? 0) + 1);
+  for (const ls of porItem.values()) {
+    const propostas = ls.filter((l) => l.situacao === 'proposta');
+    if (!propostas.length) continue;
+    if (ls.some((l) => l.situacao === 'programada')) {
+      pular('ja tem promocao programada');
+      continue;
+    }
+    const boas: Linha[] = [];
+    const motivos: string[] = [];
+    for (const l of propostas) {
+      const m = evitar.has(chaveDaPromocao(l.itemId, l)) ? 'o ML recusou ha pouco' : motivoParaPular(l, r);
+      if (m) motivos.push(m);
+      else boas.push(l);
+    }
+    if (!boas.length) {
+      // o motivo da proposta "mais perto" de passar: a de maior ganho
+      const melhor = [...propostas].sort((a, b) => (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity))[0];
+      pular(motivos[propostas.indexOf(melhor)] ?? motivos[0]);
+      continue;
+    }
+    boas.sort((a, b) => (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity) || (b.lucroPorVenda ?? -Infinity) - (a.lucroPorVenda ?? -Infinity));
+    escolhas.push({ linha: boas[0], motivo: motivoParaAderir(boas[0]) });
+  }
+  escolhas.sort((a, b) => (b.linha.diferencaPorVenda ?? 0) - (a.linha.diferencaPorVenda ?? 0));
+  return { escolhas, pulados };
+}
+
+/** Normaliza o que vem do painel. PURA. */
+export function validarRegras(entrada: any, atual: RegrasAuto = REGRAS_PADRAO): RegrasAuto {
+  const e = entrada || {};
+  const n = (v: unknown, padrao: number, min: number, max: number) => {
+    const x = Number(typeof v === 'string' ? v.replace(',', '.') : v);
+    return v == null || v === '' || !Number.isFinite(x) ? padrao : Math.min(max, Math.max(min, x));
+  };
+  return {
+    simular: typeof e.simular === 'boolean' ? e.simular : atual.simular,
+    ligado: typeof e.ligado === 'boolean' ? e.ligado : atual.ligado,
+    ganhoMinimo: Math.round(n(e.ganhoMinimo, atual.ganhoMinimo, 0.01, 10000) * 100) / 100,
+    aceitarComDesconto: typeof e.aceitarComDesconto === 'boolean' ? e.aceitarComDesconto : atual.aceitarComDesconto,
+    margemMinimaPct: n(e.margemMinimaPct, atual.margemMinimaPct, 1, 90),
+    relampago: typeof e.relampago === 'boolean' ? e.relampago : atual.relampago,
+    maxPorRodada: Math.trunc(n(e.maxPorRodada, atual.maxPorRodada, 1, 100)),
+  };
+}
+
+// ------------------------------------------------------------------ estado em disco
+
+export interface DecisaoAuto {
+  itemId: string;
+  titulo: string | null;
+  tipo: string;
+  rotulo: string;
+  nome: string | null;
+  promocaoId: string | null;
+  chave: string;
+  precoAtual: number | null;
+  precoProposto: number | null;
+  diferencaPorVenda: number | null;
+  lucroPorVenda: number | null;
+  motivo: string;
+  /** aderiu | aderiria (simulacao) | recusada (pelo ML) | pulou (mudou no ML, trava desligada...) */
+  acao: 'aderiu' | 'aderiria' | 'recusada' | 'pulou';
+  detalhe: string | null;
+}
+
+export interface RodadaAuto {
+  quando: string;
+  simular: boolean;
+  ligado: boolean;
+  gatilho: 'varredura' | 'manual';
+  decisoes: DecisaoAuto[];
+  pulados: Record<string, number>;
+  aviso: string | null;
+}
+
+/**
+ * Uma proposta que a simulacao teria aderido. Uma entrada por proposta (chave), mesmo que ela
+ * apareca em varias rodadas: e daqui que sai a conta de "quanto voce teria ganhado".
+ */
+export interface Simulada {
+  chave: string;
+  itemId: string;
+  titulo: string | null;
+  rotulo: string;
+  nome: string | null;
+  precoAtual: number | null;
+  precoProposto: number | null;
+  diferencaPorVenda: number;
+  lucroPorVenda: number | null;
+  motivo: string;
+  /** quando a simulacao decidiu aderir (primeira rodada que escolheu esta proposta) */
+  decididaEm: string;
+  ultimaVezEscolhida: string;
+  inicio: string | null;
+  fim: string | null;
+}
+
+interface EstadoAuto {
+  regras: RegrasAuto;
+  alteradoEm: string | null;
+  rodadas: RodadaAuto[];
+  /** chave -> proposta que a simulacao teria aderido */
+  simuladas: Record<string, Simulada>;
+  /** quando a simulacao comecou (primeira vez em "simular" desde que foi zerada) */
+  simulandoDesde: string | null;
+}
+
+function lerEstado(): EstadoAuto {
+  try {
+    if (fs.existsSync(config.promocoesAutoPath)) {
+      const e = JSON.parse(fs.readFileSync(config.promocoesAutoPath, 'utf-8'));
+      return {
+        regras: validarRegras(e.regras, REGRAS_PADRAO),
+        alteradoEm: e.alteradoEm ?? null,
+        rodadas: Array.isArray(e.rodadas) ? e.rodadas : [],
+        simuladas: e.simuladas && typeof e.simuladas === 'object' ? e.simuladas : {},
+        simulandoDesde: e.simulandoDesde ?? null,
+      };
+    }
+  } catch (err: any) {
+    logger.warn('[PROMO-AUTO] Arquivo de regras ilegivel, usando o padrao (desligado):', err?.message || err);
+  }
+  return { regras: { ...REGRAS_PADRAO }, alteradoEm: null, rodadas: [], simuladas: {}, simulandoDesde: null };
+}
+
+function gravarEstado(e: EstadoAuto): void {
+  fs.mkdirSync(path.dirname(config.promocoesAutoPath), { recursive: true });
+  const tmp = config.promocoesAutoPath + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ ...e, rodadas: e.rodadas.slice(0, 60) }, null, 2), 'utf-8');
+  fs.renameSync(tmp, config.promocoesAutoPath);
+}
+
+export function obterAuto() {
+  const { simuladas: _s, ...e } = lerEstado();
+  return { ...e, rodadas: e.rodadas.slice(0, 20), vantagem: vantagemDaSimulacao(), escritaHabilitada: config.promocoesEnabled, rodando: !!emAndamento };
+}
+
+export function salvarRegras(entrada: unknown): RegrasAuto {
+  const e = lerEstado();
+  const regras = validarRegras(entrada, e.regras);
+  const simulandoDesde = regras.simular ? e.simulandoDesde ?? new Date().toISOString() : e.simulandoDesde;
+  gravarEstado({ ...e, regras, simulandoDesde, alteradoEm: new Date().toISOString() });
+  logger.info(`[PROMO-AUTO] Regras: ${JSON.stringify(regras)}`);
+  return regras;
+}
+
+/** Zera a simulacao (comeca a contar de novo, ex.: depois de mudar as regras). */
+export function zerarSimulacao(): void {
+  const e = lerEstado();
+  gravarEstado({ ...e, simuladas: {}, simulandoDesde: e.regras.simular ? new Date().toISOString() : null });
+}
+
+/** Junta as escolhas de uma rodada simulada no registro de simuladas. PURA. */
+export function registrarSimuladas(atual: Record<string, Simulada>, decisoes: Array<{ d: DecisaoAuto; l: Linha }>, quando: string): Record<string, Simulada> {
+  const out = { ...atual };
+  for (const { d, l } of decisoes) {
+    const ja = out[d.chave];
+    out[d.chave] = ja
+      ? { ...ja, ultimaVezEscolhida: quando, fim: l.fim ?? ja.fim }
+      : {
+          chave: d.chave,
+          itemId: d.itemId,
+          titulo: d.titulo,
+          rotulo: d.rotulo,
+          nome: d.nome,
+          precoAtual: d.precoAtual,
+          precoProposto: d.precoProposto,
+          diferencaPorVenda: d.diferencaPorVenda ?? 0,
+          lucroPorVenda: d.lucroPorVenda,
+          motivo: d.motivo,
+          decididaEm: quando,
+          ultimaVezEscolhida: quando,
+          inicio: l.inicio,
+          fim: l.fim,
+        };
+  }
+  return out;
+}
+
+/**
+ * Janela em que a promocao simulada estaria valendo, em dias de Brasilia: da decisao (ou do inicio
+ * da promocao, se for depois) ate hoje (ou o fim da promocao, se ja passou). null = ainda nao comecou. PURA.
+ */
+export function janelaDaSimulada(s: Pick<Simulada, 'decididaEm' | 'inicio' | 'fim'>, agoraMs: number): { de: string; ate: string; dias: number } | null {
+  const ini = Math.max(Date.parse(s.decididaEm), Date.parse(paraIso(s.inicio) ?? '') || 0);
+  const fimMs = Date.parse(paraIso(s.fim) ?? '');
+  const ate = Math.min(agoraMs, Number.isFinite(fimMs) ? fimMs : agoraMs);
+  if (!Number.isFinite(ini) || ate < ini) return null;
+  const de = diaBrasilia(ini);
+  const ateDia = diaBrasilia(ate);
+  return { de, ate: ateDia, dias: Math.round((Date.parse(ateDia) - Date.parse(de)) / 86400000) + 1 };
+}
+
+export interface LinhaVantagem {
+  itemId: string;
+  titulo: string | null;
+  rotulo: string;
+  nome: string | null;
+  motivo: string;
+  decididaEm: string;
+  fim: string | null;
+  diferencaPorVenda: number;
+  janela: { de: string; ate: string; dias: number } | null;
+  /** unidades vendidas na janela (do banco) ou estimadas pela media de 30 dias */
+  unidades: number;
+  unidadesEstimadas: boolean;
+  teriaGanho: number;
+  /** a promocao ja virou ativa/programada (alguem aderiu pela tela do ML ou pelo painel) */
+  aderidaNaMao: boolean;
+}
+
+export interface Vantagem {
+  simulandoDesde: string | null;
+  propostas: number;
+  anuncios: number;
+  unidades: number;
+  teriaGanho: number;
+  /** quanto disso e de propostas que voce acabou aderindo na mao (ja esta no seu bolso) */
+  jaAderidoNaMao: number;
+  algumaEstimada: boolean;
+  linhas: LinhaVantagem[];
+}
+
+export function vantagemDaSimulacao(agoraMs = Date.now()): Vantagem {
+  const e = lerEstado();
+  const banco = (() => {
+    try {
+      return bancoDisponivel();
+    } catch {
+      return false;
+    }
+  })();
+  const media = new Map<string, number>();
+  for (const c of getConversion()?.items ?? []) media.set(c.itemId, (c.vendas30 ?? 0) / 30);
+  const situacao = new Map<string, string>();
+  for (const l of getPromocoes()?.itens ?? []) situacao.set(chaveDaPromocao(l.itemId, l), l.situacao);
+
+  const linhas: LinhaVantagem[] = Object.values(e.simuladas).map((s) => {
+    const janela = janelaDaSimulada(s, agoraMs);
+    let unidades = 0;
+    let estimadas = false;
+    if (janela) {
+      if (banco) {
+        try {
+          unidades = unidadesDoAnuncioNoPeriodo(s.itemId, janela.de, janela.ate);
+        } catch {
+          estimadas = true;
+        }
+      } else estimadas = true;
+      if (estimadas) unidades = Math.round((media.get(s.itemId) ?? 0) * janela.dias * 10) / 10;
+    }
+    const sit = situacao.get(s.chave);
+    return {
+      itemId: s.itemId,
+      titulo: s.titulo,
+      rotulo: s.rotulo,
+      nome: s.nome,
+      motivo: s.motivo,
+      decididaEm: s.decididaEm,
+      fim: s.fim,
+      diferencaPorVenda: s.diferencaPorVenda,
+      janela,
+      unidades,
+      unidadesEstimadas: estimadas,
+      teriaGanho: Math.round(unidades * s.diferencaPorVenda * 100) / 100,
+      aderidaNaMao: sit === 'ativa' || sit === 'programada',
+    };
+  });
+  linhas.sort((a, b) => b.teriaGanho - a.teriaGanho || b.diferencaPorVenda - a.diferencaPorVenda);
+  const soma = (f: (l: LinhaVantagem) => number) => Math.round(linhas.reduce((t, l) => t + f(l), 0) * 100) / 100;
+  return {
+    simulandoDesde: e.simulandoDesde,
+    propostas: linhas.length,
+    anuncios: new Set(linhas.map((l) => l.itemId)).size,
+    unidades: soma((l) => l.unidades),
+    teriaGanho: soma((l) => l.teriaGanho),
+    jaAderidoNaMao: soma((l) => (l.aderidaNaMao ? l.teriaGanho : 0)),
+    algumaEstimada: linhas.some((l) => l.unidadesEstimadas),
+    linhas,
+  };
+}
+
+/** Chaves que o ML recusou nas ultimas 24h: nao tenta de novo a cada varredura. PURA. */
+export function recusadasRecentes(rodadas: RodadaAuto[], agoraMs: number, horas = 24): Set<string> {
+  const s = new Set<string>();
+  for (const r of rodadas) {
+    if (agoraMs - Date.parse(r.quando) > horas * 3600_000) continue;
+    for (const d of r.decisoes) if (d.acao === 'recusada') s.add(d.chave);
+  }
+  return s;
+}
+
+// ------------------------------------------------------------------ rodada
+
+let emAndamento: Promise<RodadaAuto | null> | null = null;
+
+export function rodarAuto(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | null> {
+  if (emAndamento) return emAndamento;
+  emAndamento = executar(gatilho).finally(() => {
+    emAndamento = null;
+  });
+  return emAndamento;
+}
+
+async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | null> {
+  const estado = lerEstado();
+  const r = estado.regras;
+  if (!r.simular && !r.ligado) return null;
+  const cache = getPromocoes();
+  if (!cache || !getMlAuthStatus().authenticated) return null;
+
+  const linhas: Linha[] = comLucro(cache.itens, getFichas());
+  const { escolhas, pulados } = escolherAdesoes(linhas, r, recusadasRecentes(estado.rodadas, Date.now()));
+  const rodada: RodadaAuto = { quando: new Date().toISOString(), simular: r.simular, ligado: r.ligado, gatilho, decisoes: [], pulados, aviso: null };
+  if (r.ligado && !config.promocoesEnabled) {
+    rodada.aviso = 'Adesao automatica ligada, mas a trava PROMOCOES_ENABLED esta desligada no servico: nada foi aderido.';
+  }
+  if (r.ligado && escolhas.length > r.maxPorRodada) {
+    rodada.aviso = [rodada.aviso, `${escolhas.length} propostas passaram nas regras; o teto e ${r.maxPorRodada} por rodada. As outras ficam para a proxima.`].filter(Boolean).join(' ');
+  }
+
+  const simuladasAgora: Array<{ d: DecisaoAuto; l: Linha }> = [];
+  // A simulacao anota tudo (sem teto: nada e escrito no ML); a adesao de verdade respeita o teto.
+  for (const [i, { linha: l, motivo }] of escolhas.entries()) {
+    if (!r.simular && i >= r.maxPorRodada) break;
+    const d: DecisaoAuto = {
+      itemId: l.itemId,
+      titulo: l.titulo,
+      tipo: l.tipo,
+      rotulo: l.rotulo,
+      nome: l.nome,
+      promocaoId: l.promocaoId,
+      chave: chaveDaPromocao(l.itemId, l),
+      precoAtual: l.precoAtual,
+      precoProposto: l.precoProposto,
+      diferencaPorVenda: l.diferencaPorVenda,
+      lucroPorVenda: l.lucroPorVenda ?? null,
+      motivo,
+      acao: 'pulou',
+      detalhe: null,
+    };
+    if (r.simular) simuladasAgora.push({ d: { ...d, acao: 'aderiria' }, l });
+    if (!r.ligado || i >= r.maxPorRodada) {
+      if (!r.ligado) rodada.decisoes.push({ ...d, acao: 'aderiria' });
+      continue;
+    }
+    rodada.decisoes.push(d);
+    if (!config.promocoesEnabled) {
+      d.detalhe = 'trava PROMOCOES_ENABLED desligada';
+      continue;
+    }
+    try {
+      const modo = MODO_DO_TIPO[l.tipo];
+      const comPreco = modo === 'preco' || modo === 'preco_e_estoque';
+      const sim = await simularAdesao(l.itemId, { promocaoId: l.promocaoId, tipo: l.tipo, preco: comPreco ? l.precoProposto : null });
+      // O ML pode ter mudado a oferta desde a varredura: preco mais baixo = menos para o vendedor.
+      if (sim.precoFinal != null && l.precoProposto != null && sim.precoFinal < l.precoProposto - 0.01) {
+        d.detalhe = `o preco no ML mudou para ${brl(sim.precoFinal)} desde a varredura; fica para a proxima conta`;
+        continue;
+      }
+      const res = await aderir(sim.token, 'automatico');
+      d.acao = res.status === 'sucesso' ? 'aderiu' : 'recusada';
+      d.detalhe = res.status === 'sucesso' ? null : res.erro;
+    } catch (err: any) {
+      d.acao = 'pulou';
+      d.detalhe = err instanceof AdesaoBloqueada ? err.message : `erro: ${err?.message || err}`;
+    }
+  }
+
+  const atual = lerEstado(); // as regras podem ter mudado durante a rodada
+  gravarEstado({
+    ...atual,
+    rodadas: [rodada, ...atual.rodadas],
+    simuladas: simuladasAgora.length ? registrarSimuladas(atual.simuladas, simuladasAgora, rodada.quando) : atual.simuladas,
+    simulandoDesde: r.simular ? atual.simulandoDesde ?? rodada.quando : atual.simulandoDesde,
+  });
+  const conta = (a: DecisaoAuto['acao']) => rodada.decisoes.filter((x) => x.acao === a).length;
+  logger.info(`[PROMO-AUTO] Rodada (simular=${r.simular}, ligado=${r.ligado}, ${gatilho}): ${conta('aderiu')} aderida(s), ${conta('aderiria')} simulada(s), ${conta('recusada')} recusada(s), ${conta('pulou')} pulada(s).`);
+  return rodada;
+}
+
+/** Liga a rodada automatica ao fim de cada varredura de promocoes. */
+export function startPromocoesAuto(): void {
+  aoTerminarVarredura(() => {
+    rodarAuto('varredura').catch((err) => logger.warn('[PROMO-AUTO] Falha na rodada:', err?.message || err));
+  });
+  const r = lerEstado().regras;
+  logger.info(`[PROMO-AUTO] Simulacao ${r.simular ? 'ligada' : 'desligada'}, adesao automatica ${r.ligado ? 'LIGADA' : 'desligada'} (roda depois de cada varredura de promocoes).`);
+}
