@@ -108,6 +108,7 @@
   <span class="mcs-sistema">Análise de Mercado <small id="appVersion"></small></span>
   <div class="mcs-topo-dir">
     <span class="muted" id="mlStatus"></span>
+    <span class="muted" id="tinyStatus"></span>
     <span class="muted" id="info"></span>
     <button class="secondary" onclick="exportCsv()">Exportar CSV</button>
     <button class="secondary" onclick="load(true)">Atualizar</button>
@@ -324,6 +325,24 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&
 function toggleKeyPanel() { const p = document.getElementById('keyPanel'); const a = p.style.display === 'none'; p.style.display = a ? '' : 'none'; if (a) document.getElementById('apiKeyInput').value = apiKey(); }
 function saveKey() { const v = document.getElementById('apiKeyInput').value.trim(); if (!v) { document.getElementById('keyMsg').textContent = 'Cole a chave antes de salvar.'; return; } localStorage.setItem('tiny_api_key', v); document.getElementById('keyMsg').textContent = 'Chave salva. Recarregando...'; setTimeout(() => location.reload(), 400); }
 function clearKey() { localStorage.removeItem('tiny_api_key'); document.getElementById('apiKeyInput').value = ''; document.getElementById('keyMsg').textContent = 'Chave removida.'; }
+
+// v64: situação do Tiny no topo, com o atalho para reconectar quando o login expira.
+async function carregarTinyStatus() {
+  const el = document.getElementById('tinyStatus'); if (!el) return;
+  try {
+    const t = await api('/api/tiny/status');
+    if (!t.configurado) { el.innerHTML = ''; return; }
+    el.innerHTML = t.authenticated
+      ? '<span style="color:var(--green)">●</span> Tiny conectado'
+      : '<span style="color:var(--red)">●</span> Tiny desconectado · <a href="/oauth/tiny/login">Reconectar o Tiny</a>';
+  } catch (e) { el.innerHTML = ''; }
+}
+/** Erro que fala do Tiny ganha o botão de reconectar junto. */
+function erroComTiny(prefixo, msg) {
+  const tiny = /tiny/i.test(msg || '');
+  return '<div class="insight bad">' + prefixo + esc(msg) +
+    (tiny ? ' <a href="/oauth/tiny/login"><button style="margin-left:8px">Reconectar o Tiny</button></a>' : '') + '</div>';
+}
 
 function showConnect(connected) {
   document.getElementById('connectPanel').style.display = connected ? 'none' : '';
@@ -1053,7 +1072,7 @@ async function carregarCustos(forcar) {
   const el = document.getElementById('custosBody');
   el.innerHTML = '<div class="muted">Montando o diagnóstico (lê o Mercado Livre, o Tiny e as notas do backup; pode levar um minuto)...</div>';
   try { custos = await api('/api/custos/diagnostico' + (forcar ? '?refresh=1' : '')); }
-  catch (e) { el.innerHTML = '<div class="insight bad">Não consegui montar o diagnóstico: ' + esc(e.message) + '</div>'; return; }
+  catch (e) { el.innerHTML = erroComTiny('Não consegui montar o diagnóstico: ', e.message); carregarTinyStatus(); return; }
   renderCustos();
 }
 let custosSoSemCusto = false;
@@ -1187,7 +1206,7 @@ async function carregarCompras(forcar) {
   if (!compras) el.innerHTML = '<div class="muted">Montando...</div>';
   let r;
   try { r = await api('/api/compras?' + qs.toString()); }
-  catch (e) { el.innerHTML = '<div class="insight bad">Não consegui montar o planejamento: ' + esc(e.message) + '</div>'; return; }
+  catch (e) { el.innerHTML = erroComTiny('Não consegui montar o planejamento: ', e.message); carregarTinyStatus(); return; }
   clearTimeout(comprasTimer);
   if (r.coleta && r.coleta.rodando && aba === 'compras') comprasTimer = setTimeout(() => carregarCompras(false), 20000);
   if (!r.pronto) { el.innerHTML = '<div class="insight' + (r.coleta && r.coleta.erro ? ' bad' : '') + '">' + esc(r.mensagem) + '</div>'; return; }
@@ -1673,6 +1692,7 @@ async function load(forcar) {
     const h = await fetch('/health').then(r => r.json());
     document.getElementById('appVersion').textContent = h.version || '';
     showConnect(!!h.mlAuthenticated);
+    carregarTinyStatus();
     if (!h.mlAuthenticated) { document.getElementById('info').textContent = ''; return; }
   } catch (e) {}
 

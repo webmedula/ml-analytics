@@ -92,3 +92,12 @@ describe('normalizarProduto v50: os dois custos e o tipo separados', () => {
     expect(normalizarProduto({ sku: 'B', precoCustoMedio: 9 })).toMatchObject({ custo: 9, custoPreco: null, custoMedio: 9, tipo: null });
   });
 });
+
+describe('login do Tiny expirado (v64)', () => {
+  it('reconhece invalid_grant e "Token is not active"', async () => {
+    const { loginDoTinyMorreu } = await import('./tinyOauthClient');
+    expect(loginDoTinyMorreu({ codigo: 'invalid_grant', message: 'Tiny recusou o token (400): Token is not active' })).toBe(true);
+    expect(loginDoTinyMorreu({ message: 'Tiny recusou o token (400): Token is not active' })).toBe(true);
+    expect(loginDoTinyMorreu({ message: 'Tiny recusou o token (500): erro interno' })).toBe(false);
+  });
+});
