@@ -77,7 +77,9 @@ async function pedirToken(body: URLSearchParams): Promise<any> {
   }
   if (!res.ok) {
     const detalhe = dados?.error_description || dados?.error || texto || `HTTP ${res.status}`;
-    throw new Error(`Tiny recusou o token (${res.status}): ${detalhe}`);
+    const e = new Error(`Tiny recusou o token (${res.status}): ${detalhe}`);
+    (e as any).codigo = dados?.error ?? null;
+    throw e;
   }
   return dados;
 }
@@ -102,38 +104,66 @@ export async function exchangeTinyCodeForToken(code: string): Promise<StoredTiny
  * A margem e curta (2 min) de proposito: quanto menos renovacoes, menor a chance de conflito com
  * qualquer outro cliente do mesmo usuario no Tiny.
  */
-export async function ensureValidTinyToken(): Promise<string> {
-  const atual = loadTinyToken();
-  if (!atual) throw new TinyNotAuthenticatedError();
+/**
+ * v64: o login do Tiny morreu? O Keycloak do Tiny responde 400 invalid_grant com "Token is not active" quando o
+ * refresh token expirou (validade curta, ~1 dia sem uso; o tiny-pedidos-nf ja renova a cada 3h por isso). PURA.
+ */
+export function loginDoTinyMorreu(err: any): boolean {
+  return err?.codigo === 'invalid_grant' || /invalid_grant|not active|expired|session not active/i.test(String(err?.message || ''));
+}
 
-  if (Date.now() < atual.accessExpiresAt - 2 * 60 * 1000) return atual.accessToken;
-
+async function renovar(refreshToken: string): Promise<StoredTinyToken> {
   try {
-    const novo = persistir(
+    return persistir(
       await pedirToken(
         new URLSearchParams({
           grant_type: 'refresh_token',
           client_id: config.tinyClientId,
           client_secret: config.tinyClientSecret,
-          refresh_token: atual.refreshToken,
+          refresh_token: refreshToken,
         }),
       ),
     );
-    return novo.accessToken;
   } catch (err: any) {
-    // invalid_grant aqui quase sempre significa que o refresh token foi invalidado — por expiracao
-    // ou por outro cliente ter renovado no mesmo app. Limpa e pede reconexao explicita, em vez de
-    // ficar tentando em silencio.
     logger.warn('[TINY] Falha ao renovar o token:', err?.message || err);
-    if (/invalid_grant/i.test(String(err?.message || ''))) {
+    // Login expirado: limpa e pede reconexao explicita (o painel mostra "Reconectar o Tiny"), em vez de
+    // repetir a mesma falha a cada consulta. Antes so "invalid_grant" no texto limpava, e o Tiny manda
+    // "Token is not active" na descricao — o login morto ficava parecendo conectado.
+    if (loginDoTinyMorreu(err)) {
       clearTinyToken();
-      throw new Error(
-        'O token do Tiny foi invalidado (invalid_grant). Reconecte em /oauth/tiny/login. ' +
-        'Se isso passar a acontecer com frequencia, o app do Tiny pode estar sendo compartilhado com outro servico.',
-      );
+      throw new Error('A conexao com o Tiny expirou. Use o botao "Reconectar o Tiny" no painel (ou abra /oauth/tiny/login).');
     }
     throw err;
   }
+}
+
+/**
+ * Devolve um access token valido, renovando so quando falta pouco pra expirar.
+ */
+export async function ensureValidTinyToken(): Promise<string> {
+  const atual = loadTinyToken();
+  if (!atual) throw new TinyNotAuthenticatedError();
+  if (Date.now() < atual.accessExpiresAt - 2 * 60 * 1000) return atual.accessToken;
+  return (await renovar(atual.refreshToken)).accessToken;
+}
+
+/**
+ * v64: renova o token a cada 3h mesmo sem uso. Os custos sao lidos uma vez por dia, e nesse intervalo o refresh
+ * token do Tiny (~1 dia) expirava — por isso a conexao "caia sozinha". Mesmo desenho do tiny-pedidos-nf.
+ */
+export function startTinyKeepAlive(intervaloMs = 3 * 60 * 60 * 1000): void {
+  const rodar = async () => {
+    const atual = loadTinyToken();
+    if (!atual || !tinyConfigurado()) return;
+    try {
+      await renovar(atual.refreshToken);
+      logger.info('[TINY] Token renovado (manter a conexao viva).');
+    } catch (err: any) {
+      logger.warn('[TINY] Nao foi possivel manter a conexao viva:', err?.message || err);
+    }
+  };
+  setInterval(() => rodar().catch(() => undefined), intervaloMs).unref();
+  logger.info(`[TINY] Renovacao automatica do token a cada ${Math.round(intervaloMs / 3600000)}h.`);
 }
 
 export function getTinyAuthStatus(): { configurado: boolean; authenticated: boolean; expiraEm: string | null } {

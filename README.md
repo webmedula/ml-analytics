@@ -1,5 +1,10 @@
 # tiny-analytics
 
+> **v64 (2026-12-04):** conexão com o Tiny não cai mais sozinha. O refresh token do Tiny vale ~1 dia e os custos são lidos
+> uma vez por dia, então ele expirava entre uma leitura e outra ("Tiny recusou o token (400): Token is not active"). Agora o token
+> é renovado a cada 3h (como no tiny-pedidos-nf); se o login morrer mesmo assim, é apagado e o painel mostra "Tiny desconectado ·
+> Reconectar o Tiny" no topo e um botão "Reconectar o Tiny" nos erros das abas Custos e Compras.
+>
 > **v63 (2026-12-03):** o ML descontinuou o multiget `GET /items?ids=` (403 "Resource deprecated - client no longer allowed to
 > consume this resource"). A leitura de anúncios em lote (`getItemsAttributes`, `getItemsSkus`) passou para `GET /items/bulk?ids=`
 > (até 20, resposta `[{ id, status_code, body }]`, campos com prefixo `body.`), com o multiget antigo só como última tentativa.
