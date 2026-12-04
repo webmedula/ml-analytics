@@ -3,7 +3,8 @@ import { logger } from '../logger';
 import { listarProdutos, type ProdutoNormalizado } from '../tiny/tinyClient';
 import { chaveSku } from './custos';
 import type { EstadoDeCusto, LacunaDoAnuncio } from './margem';
-import { getMargem, reaplicarCustosManuais, refreshMargem, type ResultadoMargem } from './margemScan';
+import { statusVinculos, type StatusVinculos } from './vinculosTiny';
+import { getMargem, quandoMargemMudar, reaplicarCustosManuais, refreshMargem, type ResultadoMargem } from './margemScan';
 import { buscarDetalhes, type DetalheDoAnuncio } from './anunciosDetalhe';
 import { listarManuais, type CustoManual, type CustosManuais } from './custosManuais';
 
@@ -63,6 +64,10 @@ export type ImpostosDoBackup =
 export interface LinhaTop {
   itemId: string;
   sku: string | null;
+  /** v66: SKU escrito no anuncio do ML, quando difere do produto vinculado no Tiny */
+  skuDoMl?: string | null;
+  /** v66: true quando o produto (e o custo) veio do vinculo do anuncio no Tiny */
+  vinculadoNoTiny?: boolean;
   titulo: string;
   /** quantos anuncios vendem o mesmo SKU na janela (1 = so este) */
   anunciosDoSku: number;
@@ -102,6 +107,8 @@ export interface LinhaTop {
 
 export interface DiagnosticoCustos {
   atualizadoEm: string;
+  /** v66: produto vinculado a cada anuncio no Tiny (descoberto pelos pedidos) */
+  vinculos?: StatusVinculos & { usados: number };
   janelaDias: number;
   cobertura: {
     anuncios: number;
@@ -292,6 +299,8 @@ export function montarDiagnostico(
       return {
         itemId: a.itemId,
         sku: k,
+        skuDoMl: a.skuDoMl !== undefined && chaveSku(a.skuDoMl) !== k ? a.skuDoMl : undefined,
+        vinculadoNoTiny: a.vinculadoNoTiny ?? false,
         titulo: a.titulo,
         anunciosDoSku: k ? porSku.get(k)?.anuncios ?? 1 : 1,
         unidades,
@@ -422,6 +431,14 @@ let cache: DiagnosticoCustos | null = null;
 /** O que entrou no ultimo diagnostico: refazer so a parte do backup nao precisa varrer ML e Tiny de novo. */
 let entradas: { margem: ResultadoMargem; produtos: ProdutoNormalizado[]; detalhes: Map<string, DetalheDoAnuncio> } | null = null;
 
+// v66: os vinculos do Tiny chegaram depois (segundo plano): remonta com a margem nova, sem ir ao ML de novo.
+quandoMargemMudar(async () => {
+  const m = getMargem();
+  if (!entradas || !m) return;
+  entradas = { ...entradas, margem: m };
+  cache = montar(await impostosComCache());
+});
+
 export function getDiagnostico(): DiagnosticoCustos | null {
   return cache;
 }
@@ -429,8 +446,13 @@ export function getDiagnostico(): DiagnosticoCustos | null {
 const idsDoTop = (m: ResultadoMargem): string[] =>
   [...m.anuncios].filter((a) => (a.liquido || 0) > 0 || (a.unidades || 0) > 0).sort((a, b) => (b.liquido || 0) - (a.liquido || 0)).slice(0, TOP_N).map((a) => a.itemId);
 
+function comVinculos(d: DiagnosticoCustos): DiagnosticoCustos {
+  const usados = entradas ? entradas.margem.anuncios.filter((a) => a.vinculadoNoTiny).length : 0;
+  return { ...d, vinculos: { ...statusVinculos(), usados } };
+}
+
 function montar(impostos: ImpostosDoBackup): DiagnosticoCustos {
-  return montarDiagnostico(entradas!.margem, entradas!.produtos, impostos, { divergenciaPct: config.custoDivergenciaPct, detalhes: entradas!.detalhes, manuais: listarManuais() });
+  return comVinculos(montarDiagnostico(entradas!.margem, entradas!.produtos, impostos, { divergenciaPct: config.custoDivergenciaPct, detalhes: entradas!.detalhes, manuais: listarManuais() }));
 }
 
 /** Refaz o diagnostico: margem (cache de ate 6 h, senao varre), catalogo do Tiny, impostos do backup e os dados dos anuncios no ML. */
@@ -455,7 +477,7 @@ export async function obterDiagnostico(forcar = false): Promise<DiagnosticoCusto
   // v56: sem imposto (backup somando, fora do ar ou recusando), pergunta de novo ao backup. Barato: o
   // resultado de falha fica 5 min em cache.
   if (!cache.impostos.disponivel) cache = montar(await impostosComCache(cache.impostos.calculando));
-  return cache;
+  return comVinculos(cache);
 }
 
 /** v54: depois de mudar um custo manual, remonta com o que ja tinha (sem ir ao ML nem ao Tiny). */

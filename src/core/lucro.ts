@@ -5,7 +5,7 @@ import { chaveSku, obterCustos } from './custos';
 import { listarManuais, normalizarChave, type CustosManuais } from './custosManuais';
 import { impostosComCache, tabelaDeImpostos, type ImpostosDoBackup } from './diagnosticoCustos';
 import type { LacunaDoAnuncio } from './margem';
-import { getMargem, refreshMargem } from './margemScan';
+import { getMargem, quandoMargemMudar, refreshMargem } from './margemScan';
 
 /**
  * LUCRO POR PRODUTO, NUM LUGAR SO (v51).
@@ -54,7 +54,7 @@ const r2 = (n: number): number => Math.round(n * 100) / 100;
  * vira uma ficha propria com o id do anuncio como chave (porItem aponta para ela).
  */
 export function montarFichas(
-  anuncios: Pick<LacunaDoAnuncio, 'itemId' | 'sku'>[],
+  anuncios: Array<Pick<LacunaDoAnuncio, 'itemId' | 'sku'> & Partial<Pick<LacunaDoAnuncio, 'custo' | 'custoOrigem' | 'vinculadoNoTiny'>>>,
   custos: Record<string, number>,
   impostos: ImpostosDoBackup,
   agora = new Date(),
@@ -79,6 +79,14 @@ export function montarFichas(
       porItem[a.itemId] = id;
       porSku[id] = { sku: id, custoUnitario: manualItem[id]!, impostoPct: pct, impostoOrigem: origem, custoOrigem: 'manual' };
       if (k) skus.add(k);
+      continue;
+    }
+    // v66: custo do produto vinculado no Tiny que nao esta no cache por SKU (ex.: produto do Tiny sem SKU):
+    // a ficha fica no anuncio, com o custo que a margem ja achou.
+    if (id && a.vinculadoNoTiny && a.custoOrigem === 'tiny' && a.custo != null && a.custo > 0 && (!k || (custos[k] == null && manualSku[k] == null))) {
+      const { pct, origem } = k ? tabela.pctDoSku(k) : tabela.pctGeral != null ? { pct: tabela.pctGeral, origem: 'geral' as const } : { pct: null, origem: null };
+      porItem[a.itemId] = id;
+      porSku[id] = { sku: id, custoUnitario: a.custo, impostoPct: pct, impostoOrigem: origem, custoOrigem: 'tiny' };
       continue;
     }
     if (!k) continue;
@@ -157,6 +165,8 @@ export function comLucro<T extends LinhaComPreco>(linhas: T[], fichas: Fichas | 
 // ---------- cache e atualizacao ----------
 
 let fichas: Fichas | null = null;
+// v66: quando os vinculos do Tiny mudam a margem, a proxima leitura refaz as fichas.
+quandoMargemMudar(() => { fichas = null; });
 export function getFichas(): Fichas | null {
   return fichas;
 }

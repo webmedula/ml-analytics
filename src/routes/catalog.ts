@@ -9,6 +9,7 @@ import { chaveSku, emparelhar, obterCustos } from '../core/custos';
 import { lacunasParaCsv, margemDaVenda } from '../core/margem';
 import { montarFila, resumirFila } from '../core/filaRecriacao';
 import { getMargem, obterSkusDosAnuncios, refreshMargem } from '../core/margemScan';
+import { obterVinculos, statusVinculos } from '../core/vinculosTiny';
 import { obterDiagnostico, remontarComCustosManuais } from '../core/diagnosticoCustos';
 import { lerReais, listarManuais, removerManual, salvarManual } from '../core/custosManuais';
 import { lucroDaVenda, obterFichas, refreshFichas } from '../core/lucro';
@@ -425,6 +426,35 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
    * A lista de lacunas em CSV. Cadastro se corrige em planilha, com filtro e varias abas abertas —
    * nao rolando um dashboard. Protegida como as demais rotas de diagnostico (use ?key=).
    */
+  /**
+   * v66: produto do Tiny vinculado a cada anuncio (descoberto pelos pedidos). ?itemId=MLB... mostra um so;
+   * ?refazer=1 manda procurar de novo agora (em segundo plano).
+   */
+  app.get('/debug/vinculos-tiny', async (req, reply) => {
+    const { itemId, refazer } = req.query as { itemId?: string; refazer?: string };
+    if (refazer === '1') {
+      if (!getMlAuthStatus().authenticated) {
+        reply.code(409);
+        return { mensagem: 'Mercado Livre nao autorizado.' };
+      }
+      void refreshMargem(500, 30, true).catch(() => null);
+    }
+    const vinculos = obterVinculos();
+    const m = getMargem();
+    const linha = (id: string) => {
+      const a = m?.anuncios.find((x) => x.itemId === id);
+      return { itemId: id, skuNoAnuncio: a?.skuDoMl ?? null, vinculo: vinculos[id] ?? null, skuUsado: a?.sku ?? null, estado: a?.estado ?? null, custo: a?.custo ?? null };
+    };
+    if (itemId) return linha(itemId.trim().toUpperCase());
+    return {
+      status: statusVinculos(),
+      usadosNaMargem: m ? m.anuncios.filter((a) => a.vinculadoNoTiny).length : null,
+      diferentes: Object.values(vinculos)
+        .filter((v) => { const a = m?.anuncios.find((x) => x.itemId === v.itemId); return !a || (a.skuDoMl ?? '').trim().toUpperCase() !== (v.sku ?? '').trim().toUpperCase(); })
+        .map((v) => linha(v.itemId)),
+    };
+  });
+
   app.get('/debug/lacunas.csv', async (req, reply) => {
     if (!getMlAuthStatus().authenticated) {
       reply.code(409);

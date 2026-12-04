@@ -1,5 +1,6 @@
 import { chaveSku } from './custos';
 import { custoManualDe, type CustosManuais } from './custosManuais';
+import type { VinculoTiny } from './vinculosTiny';
 
 /**
  * ESTADO DO CUSTO DE UM ANUNCIO.
@@ -35,6 +36,10 @@ export interface LacunaDoAnuncio {
   custoTiny?: number | null;
   /** v54: unidades vendidas nos ultimos 7 dias */
   unidadesD7?: number;
+  /** v66: SKU que esta no anuncio do ML (quando o produto vinculado no Tiny tem outro SKU, `sku` e o do Tiny) */
+  skuDoMl?: string | null;
+  /** v66: true quando o custo/SKU veio do produto vinculado ao anuncio no Tiny */
+  vinculadoNoTiny?: boolean;
 }
 
 /**
@@ -43,7 +48,7 @@ export interface LacunaDoAnuncio {
 export function comCustoManual<T extends LacunaDoAnuncio>(a: T, manuais: CustosManuais): T {
   const estadoTiny = a.estadoTiny ?? a.estado;
   const custoTiny = a.custoTiny !== undefined ? a.custoTiny : a.custo;
-  const m = custoManualDe(manuais, a.itemId, a.sku);
+  const m = custoManualDe(manuais, a.itemId, a.sku) ?? (a.skuDoMl && a.skuDoMl !== a.sku ? custoManualDe(manuais, null, a.skuDoMl) : null);
   if (m) return { ...a, estadoTiny, custoTiny, estado: 'com_custo', custo: m.custo, custoOrigem: 'manual' };
   return { ...a, estadoTiny, custoTiny, estado: estadoTiny, custo: custoTiny, custoOrigem: custoTiny != null ? 'tiny' : null };
 }
@@ -64,6 +69,32 @@ export function classificarCusto(
   if (c != null && c > 0) return { estado: 'com_custo', custo: c };
   if (semCusto.has(chave)) return { estado: 'sem_custo_no_tiny', custo: null };
   return { estado: 'fora_do_tiny', custo: null };
+}
+
+/**
+ * v66: classifica usando o PRODUTO VINCULADO ao anuncio no Tiny (o mesmo que o Tiny poe no pedido), e so
+ * cai no SKU do anuncio quando nao ha vinculo ou quando so o SKU do anuncio tem custo. PURA.
+ */
+export function classificarComVinculo(
+  skuDoMl: string | null | undefined,
+  vinculo: Pick<VinculoTiny, 'sku' | 'custo'> | null | undefined,
+  custos: Record<string, number>,
+  semCusto: Set<string>,
+): { estado: EstadoDeCusto; custo: number | null; sku: string | null; vinculadoNoTiny: boolean } {
+  const ml = classificarCusto(skuDoMl, custos, semCusto);
+  const skuMl = skuDoMl ?? null;
+  if (!vinculo) return { ...ml, sku: skuMl, vinculadoNoTiny: false };
+
+  let v = classificarCusto(vinculo.sku, custos, semCusto);
+  // Custo lido do detalhe do produto: vale quando o SKU do produto nao esta no cache (ex.: produto sem SKU no Tiny).
+  if (v.estado !== 'com_custo' && v.estado !== 'sem_custo_no_tiny' && vinculo.custo != null && vinculo.custo > 0) {
+    v = { estado: 'com_custo', custo: vinculo.custo };
+  }
+  const skuV = vinculo.sku ?? skuMl;
+  if (v.estado === 'com_custo') return { ...v, sku: skuV, vinculadoNoTiny: true };
+  if (ml.estado === 'com_custo') return { ...ml, sku: skuMl, vinculadoNoTiny: false };
+  // Nenhum dos dois tem custo: o produto vinculado e o que precisa de custo no Tiny. Ele existe (veio no pedido).
+  return { estado: 'sem_custo_no_tiny', custo: null, sku: skuV, vinculadoNoTiny: true };
 }
 
 /**
@@ -140,9 +171,9 @@ export function lacunasParaCsv(lacunas: LacunaDoAnuncio[]): string {
     return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
 
-  const cabecalho = ['itemId', 'titulo', 'sku', 'origemDoSku', 'estado', 'acao', 'custo', 'liquido', 'unidades'];
+  const cabecalho = ['itemId', 'titulo', 'sku', 'skuNoAnuncio', 'origemDoSku', 'estado', 'acao', 'custo', 'liquido', 'unidades'];
   const linhas = lacunas.map((l) =>
-    [l.itemId, l.titulo, l.sku, l.origemDoSku, l.estado, ACAO_POR_ESTADO[l.estado], l.custo, l.liquido, l.unidades]
+    [l.itemId, l.titulo, l.sku, l.skuDoMl ?? l.sku, l.origemDoSku, l.estado, ACAO_POR_ESTADO[l.estado], l.custo, l.liquido, l.unidades]
       .map(escapar)
       .join(';'),
   );

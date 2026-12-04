@@ -1126,6 +1126,14 @@ function renderCustos() {
   if (d.achados.length) h += '<div class="insight" style="margin-top:14px"><div>' + d.achados.map(a => '• ' + esc(a)).join('<br>') + '</div></div>';
   if (!im.disponivel && im.motivo) h += '<div class="insight warn" style="margin-top:10px">Imposto: ' + esc(im.motivo) + (im.calculando ? ' <a href="#" onclick="carregarCustos(false); return false">tentar de novo</a>' : '') + '</div>';
   if (im.observacao) h += '<div class="insight warn" style="margin-top:10px">' + esc(im.observacao) + '</div>';
+  // v66: o custo vem do produto vinculado ao anúncio no Tiny (lido dos pedidos que o Tiny importou do ML)
+  const vin = d.vinculos;
+  if (vin) {
+    let tv = 'Produto vinculado no Tiny: ' + vin.usados + ' anúncio(s) usam o custo do produto que o Tiny liga ao anúncio (o mesmo da coluna "SKU (produto)" na tela de Anúncios do Tiny).';
+    if (vin.rodando) tv += ' Ainda procurando os vínculos nos pedidos do Tiny; <a href="#" onclick="carregarCustos(false); return false">recarregue</a> em alguns minutos.';
+    else if (vin.ultimoErro) tv += ' Última busca falhou: ' + esc(vin.ultimoErro);
+    h += '<div class="insight" style="margin-top:10px">' + tv + '</div>';
+  }
 
   // v54: uma linha por anúncio (o SKU aparece junto), com os dados da Gestão de anúncios do ML e o custo editável
   const semImposto = !im.disponivel || im.percentualGeral == null;
@@ -1136,7 +1144,8 @@ function renderCustos() {
     linhasTop.map(t => {
       const m = t.ml || {};
       const titulo = m.permalink ? '<a href="' + esc(m.permalink) + '" target="_blank" rel="noopener">' + esc(t.titulo) + '</a>' : esc(t.titulo);
-      const sub = [t.itemId, m.tipoRotulo, t.anunciosDoSku > 1 ? t.anunciosDoSku + ' anúncios com este SKU' : null].filter(Boolean).join(' · ');
+      // v66: o SKU mostrado é o do produto vinculado no Tiny; o do anúncio aparece embaixo quando é outro
+      const sub = [t.itemId, t.skuDoMl !== undefined ? 'no ML: ' + (t.skuDoMl || 'sem SKU') : null, m.tipoRotulo, t.anunciosDoSku > 1 ? t.anunciosDoSku + ' anúncios com este produto' : null].filter(Boolean).join(' · ');
       const custo = t.custoUnitario == null ? '<span class="tag perdendo">sem custo</span>' : fmtMoney(t.custoUnitario) + (t.custoOrigem === 'manual' ? ' <span class="tag motivo">manual</span>' : '');
       // v55: margem de cada venda (você recebe − custo − imposto); o total dos 30 dias vai embaixo, menor
       const total = t.margem != null ? t.margem : t.margemAntesDoImposto;
