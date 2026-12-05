@@ -257,7 +257,7 @@ export async function maisVendidosDaCategoria(categoriaId: string): Promise<Item
           const p = await emCache(`prod:${id}`, () => mlGet<any>(`/products/${id}`));
           titulo = p?.name ?? null;
           preco = p?.buy_box_winner?.price ?? null;
-          link = p?.permalink ?? null;
+          link = p?.permalink || linkDoCatalogo(id);
           // v68: o ML muitas vezes devolve o produto sem buy_box_winner (preco vinha vazio no radar).
           // Ai vale o menor preco entre os anuncios do produto.
           if (preco == null) preco = precoDaFaixa(p) ?? (await menorPrecoDoProduto(id));
@@ -305,13 +305,28 @@ export function menorPreco(resultados: Array<{ price?: unknown }> | undefined): 
   return precos.length ? Math.min(...precos) : null;
 }
 
+/**
+ * v72: conferido na conta (2026-12-05): o ML responde 403 "At least one policy returned UNAUTHORIZED" em
+ * /products/{id}/items para este app, e o produto vem com buy_box_winner null e permalink vazio. Ou seja, o ML
+ * nao entrega o preco dos concorrentes. Depois do primeiro 403 paramos de pedir (eram ~20 chamadas perdidas
+ * por categoria) e tentamos de novo so depois de 6 horas, caso a permissao mude.
+ */
+let anunciosBloqueadosAte = 0;
+
 async function menorPrecoDoProduto(produtoId: string): Promise<number | null> {
+  if (Date.now() < anunciosBloqueadosAte) return null;
   try {
     const r = await mlGet<any>(`/products/${produtoId}/items?limit=50`);
     return menorPreco(r?.results);
-  } catch {
+  } catch (err) {
+    if (err instanceof MlApiError && err.status === 403) anunciosBloqueadosAte = Date.now() + 6 * 3600 * 1000;
     return null;
   }
+}
+
+/** Pagina publica do produto de catalogo (o permalink vem vazio na API). Pura. */
+export function linkDoCatalogo(produtoId: string): string | null {
+  return /^MLB\d+$/.test(produtoId) ? `https://www.mercadolivre.com.br/p/${produtoId}` : null;
 }
 
 export async function tendencias(categoriaId?: string): Promise<Tendencia[]> {

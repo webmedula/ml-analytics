@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ordemDeSubida, filhosDoProduto, precoDaFaixa, menorPreco, agruparTendencias, compararCategoria, contarCategorias, deveTirarFoto, pareceIdDeCategoria, textoDoRadar, CategoriaNaFoto } from './mercado';
+import { linkDoCatalogo, ordemDeSubida, filhosDoProduto, precoDaFaixa, menorPreco, agruparTendencias, compararCategoria, contarCategorias, deveTirarFoto, pareceIdDeCategoria, textoDoRadar, CategoriaNaFoto } from './mercado';
 
 const item = (id: string, posicao: number, nosso = false, titulo = `Produto ${id}`) => ({ id, posicao, tipo: 'PRODUCT', titulo, preco: 10, nosso, link: null });
 const cat = (maisVendidos: any[], termos: string[] = []): CategoriaNaFoto => ({
@@ -33,6 +33,11 @@ describe('mercado', () => {
     const caminho = [{ id: 'MLB1', name: 'Animais' }, { id: 'MLB2', name: 'Gatos' }, { id: 'MLB3', name: 'Fontes' }];
     expect(ordemDeSubida(caminho, 'MLB3')).toEqual([{ id: 'MLB2', nome: 'Gatos' }, { id: 'MLB1', nome: 'Animais' }]);
     expect(ordemDeSubida(undefined, 'MLB3')).toEqual([]);
+  });
+
+  it('monta o link da página de catálogo', () => {
+    expect(linkDoCatalogo('MLB50592250')).toBe('https://www.mercadolivre.com.br/p/MLB50592250');
+    expect(linkDoCatalogo('MLBU123')).toBeNull();
   });
 
   it('reconhece id de categoria', () => {
