@@ -99,6 +99,17 @@
 .auto-chave.perigo.on { border-color: #d97706; background: rgba(217,119,6,.08); }
 .auto-vantagem { margin-top: 10px; padding: 10px; border-radius: 8px; background: rgba(22,163,74,.06); }
 .auto-numero { font-size: 26px; font-weight: 700; color: #16a34a; }
+.vid-editor { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; display: flex; gap: 18px; flex-wrap: wrap; }
+.vid-editor .campos { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 8px; }
+.vid-editor input.txt { padding: 8px 10px; border-radius: var(--mcs-raio-p); background: #fff; color: var(--text); border: 1px solid var(--mcs-campo); font-family: inherit; font-size: 13px; width: 100%; }
+.vid-fotos { display: flex; gap: 6px; flex-wrap: wrap; }
+.vid-fotos img { width: 56px; height: 56px; object-fit: contain; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
+.vid-player { width: 270px; aspect-ratio: 9/16; background: #111; border-radius: 12px; }
+.vid-aviso { color: var(--mcs-aviso); font-size: 12px; }
+.tag.vid-gerando { background: var(--mcs-info-claro); color: var(--mcs-info); }
+.tag.vid-pronto { background: var(--mcs-aviso-claro); color: var(--yellow); }
+.tag.vid-aprovado, .tag.vid-publicado { background: var(--mcs-ok-claro); color: var(--green); }
+.tag.vid-erro { background: var(--mcs-erro-claro); color: var(--red); }
 </style>
 </head>
 <body>
@@ -126,6 +137,7 @@
     <button class="tab" data-aba="acompanhamento" onclick="setAba('acompanhamento')">Acompanhamento</button>
     <button class="tab" data-aba="custos" onclick="setAba('custos')">Custos</button>
     <button class="tab" data-aba="compras" onclick="setAba('compras')">Compras</button>
+    <button class="tab" data-aba="videos" onclick="setAba('videos')">Vídeos</button>
   </div>
 
   <section class="panel" id="keyPanel" style="display:none">
@@ -219,6 +231,17 @@
     <div id="custosBody"><div class="muted">Abra a aba para montar o diagnóstico.</div></div>
   </section>
 
+  <section class="panel aba-videos" style="display:none">
+    <div class="detail-head">
+      <h2 style="margin:0">Vídeos dos anúncios</h2>
+      <div class="row">
+        <label class="muted">Mostrar <select class="mini" id="vidLimite" onchange="carregarVideos()"><option>10</option><option selected>20</option><option>40</option></select> que mais vendem</label>
+        <button class="secondary" onclick="carregarVideos()">Atualizar</button>
+      </div>
+    </div>
+    <div class="insight" style="margin-top:12px">Vídeo vertical de 12 a 20 segundos feito das fotos do anúncio: título, até 4 benefícios e o logo. Você revisa o texto, gera, assiste e baixa. Sem preço: o Mercado Livre recusa clip com preço, promoção, frete ou contato. Marque "publicado" no dia em que subir, para a aba comparar a conversão antes e depois.</div>
+    <div id="videosBody" style="margin-top:12px"><div class="muted">Carregando…</div></div>
+  </section>
   <section class="panel aba-compras" style="display:none">
     <div class="detail-head">
       <h2 style="margin:0">Planejamento de compras</h2>
@@ -285,6 +308,7 @@ function setAba(nova) {
   document.querySelector('.aba-acompanhamento').style.display = nova === 'acompanhamento' ? '' : 'none';
   document.querySelector('.aba-custos').style.display = nova === 'custos' ? '' : 'none';
   document.querySelector('.aba-compras').style.display = nova === 'compras' ? '' : 'none';
+  document.querySelector('.aba-videos').style.display = nova === 'videos' ? '' : 'none';
   if (nova === 'operacao') carregarOperacao();
   if (nova === 'desempenho') renderDesempenho();
   if (nova === 'reposicao') renderReposicao();
@@ -292,6 +316,7 @@ function setAba(nova) {
   if (nova === 'acompanhamento') carregarAcompanhamento();
   if (nova === 'custos') carregarCustos(false);
   if (nova === 'compras') carregarCompras(false);
+  if (nova === 'videos') carregarVideos();
 }
 
 /** Variação percentual, com o mesmo cuidado do backend: sair do zero não vira "+infinito%". */
@@ -1755,6 +1780,172 @@ function exportCsv() {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = 'catalogo-buybox-' + new Date().toISOString().slice(0, 10) + '.csv'; a.click();
   URL.revokeObjectURL(a.href);
+}
+
+// ------------------------------------------------------------------ v67: aba Vídeos
+let videos = null;
+let vidAberto = null;          // itemId com o editor/player aberto
+let vidFicha = {};             // itemId -> ficha do ML
+let vidBlob = {};              // itemId -> { url, geradoEm }
+let vidRefazer = {};           // itemId -> editor aberto para refazer
+let vidTimer = null;
+const VID_SITUACAO = { gerando: 'Gerando…', pronto: 'Para revisar', aprovado: 'Aprovado', publicado: 'Publicado', erro: 'Deu erro' };
+const VID_PROIBIDO = /r\$|\bpre[cç]o|promo|descont|cupo|frete|gr[aá]tis|oferta|parcel|juros|\bpix\b|whats|telefone|instagram|@|https?:|www\.|\.com|o melhor|melhor do|o [uú]nico|\d+\s*%/i;
+
+async function carregarVideos() {
+  const el = document.getElementById('videosBody');
+  try { videos = await api('/api/videos?limite=' + document.getElementById('vidLimite').value); }
+  catch (e) { el.innerHTML = '<div class="insight bad">Não consegui carregar: ' + esc(e.message) + '</div>'; return; }
+  renderVideos();
+  clearTimeout(vidTimer);
+  if (aba === 'videos' && videos.anuncios.some(a => a.video && a.video.situacao === 'gerando')) vidTimer = setTimeout(carregarVideos, 4000);
+}
+
+function fmtConv(c) { return c && c.conversao != null ? c.conversao.toFixed(2).replace('.', ',') + '%' : '—'; }
+function fmtDia(d) { return d ? d.split('-').reverse().join('/') : ''; }
+
+function vidEfeito(a) {
+  const e = a.efeito; if (!e) return '<span class="muted">—</span>';
+  if (!e.diasDepois) return '<span class="muted">publicado em ' + esc(fmtDia(a.video.publicadoEm)) + '; aguardando os dias seguintes</span>';
+  const d = e.antes.conversao != null && e.depois.conversao != null ? e.depois.conversao - e.antes.conversao : null;
+  const cls = d == null ? 'muted' : d > 0 ? 'delta-up' : d < 0 ? 'delta-down' : 'muted';
+  return '<span title="' + e.diasDepois + ' dias antes x ' + e.diasDepois + ' dias depois">' + fmtConv(e.antes) + ' → <b class="' + cls + '">' + fmtConv(e.depois) + '</b></span>' +
+    '<div class="muted">' + e.antes.vendas + '→' + e.depois.vendas + ' vendas · ' + e.antes.visitas + '→' + e.depois.visitas + ' visitas (' + e.diasDepois + 'd)</div>';
+}
+
+function renderVideos() {
+  const el = document.getElementById('videosBody');
+  const v = videos; if (!v) return;
+  let h = '';
+  if (!v.ffmpeg) h += '<div class="insight warn" style="margin-bottom:10px">O gerador de vídeo (ffmpeg) não está neste servidor. Ele vem junto no deploy desta versão.</div>';
+  if (!v.mlConectado) h += '<div class="insight warn" style="margin-bottom:10px">Mercado Livre não conectado. <a href="/oauth/ml/login">Conectar</a></div>';
+  if (!v.anuncios.length) { el.innerHTML = h + '<div class="muted">Ainda não há vendas guardadas dos últimos 30 dias.</div>'; return; }
+  const rows = v.anuncios.map(a => {
+    const s = a.video ? a.video.situacao : null;
+    const tag = s ? '<span class="tag vid-' + s + '">' + VID_SITUACAO[s] + (s === 'publicado' && a.video.onde ? ' · ' + esc(a.video.onde) : '') + '</span>' : '<span class="muted">sem vídeo</span>';
+    const botao = !s ? 'Preparar' : s === 'gerando' ? 'Ver' : s === 'erro' ? 'Tentar de novo' : 'Abrir';
+    let linha = '<tr><td class="title-cell" title="' + esc(a.titulo || '') + '"><b>' + esc(a.titulo || a.itemId) + '</b><div class="muted">' + esc(a.itemId) + '</div></td>' +
+      '<td class="num">' + a.unidades30 + '</td><td class="num">' + fmtMoney(a.bruto30) + '</td><td>' + tag + '</td><td>' + vidEfeito(a) + '</td>' +
+      '<td><button class="secondary" onclick="abrirVideo(\'' + a.itemId + '\')">' + (vidAberto === a.itemId ? 'Fechar' : botao) + '</button></td></tr>';
+    if (vidAberto === a.itemId) linha += '<tr><td colspan="6">' + painelDoVideo(a) + '</td></tr>';
+    return linha;
+  }).join('');
+  el.innerHTML = h + '<div class="table-scroll"><table><thead><tr><th>Anúncio</th><th class="num">Un. 30d</th><th class="num">Bruto 30d</th><th>Vídeo</th><th>Conversão antes → depois</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  if (vidAberto) { prepararPlayer(vidAberto); vidConferir(); }
+}
+
+async function lerFichaVid(itemId) {
+  try { vidFicha[itemId] = await api('/api/videos/' + encodeURIComponent(itemId) + '/ficha'); }
+  catch (e) { vidFicha[itemId] = { erro: e.message }; }
+}
+
+async function abrirVideo(itemId) {
+  if (vidAberto === itemId) { vidAberto = null; renderVideos(); return; }
+  vidAberto = itemId; renderVideos();
+  const a = videos.anuncios.find(x => x.itemId === itemId);
+  if (!vidFicha[itemId] && (!a.video || a.video.situacao === 'erro')) {
+    await lerFichaVid(itemId);
+    if (vidAberto === itemId) renderVideos();
+  }
+}
+
+function editorDoVideo(a, refazendo) {
+  const f = vidFicha[a.itemId];
+  if (!f) return '<div class="muted">Lendo o anúncio no Mercado Livre…</div>';
+  if (f.erro) return '<div class="insight bad">Não consegui ler o anúncio: ' + esc(f.erro) + '</div>';
+  const base = refazendo && a.video ? a.video : { titulo: f.titulo, beneficios: f.beneficiosSugeridos || [], comPreco: false };
+  const bens = [0, 1, 2, 3].map(i => '<input class="txt vid-ben" maxlength="60" placeholder="Benefício ' + (i + 1) + ' (opcional)" value="' + esc(base.beneficios[i] || '') + '" oninput="vidConferir()">').join('');
+  return '<div class="vid-editor"><div class="campos">' +
+    '<div class="vid-fotos">' + (f.fotos || []).slice(0, 5).map(u => '<img src="' + esc(u) + '" loading="lazy">').join('') + '</div>' +
+    '<div class="muted">' + (f.fotos || []).length + ' foto(s) no anúncio; o vídeo usa até 5. Título (as primeiras palavras aparecem na abertura):</div>' +
+    '<input class="txt" id="vidTitulo" maxlength="80" value="' + esc(base.titulo || '') + '" oninput="vidConferir()">' +
+    '<div class="muted">Benefícios, um por cena. Curtos (até uns 45 caracteres). Os sugeridos vêm da descrição e da ficha técnica:</div>' + bens +
+    '<label class="muted"><input type="checkbox" id="vidPreco"' + (base.comPreco ? ' checked' : '') + ' onchange="vidConferir()"> Mostrar o preço no final (só para Shopee e redes; o ML recusa)</label>' +
+    '<div class="vid-aviso" id="vidAviso"></div>' +
+    '<div class="row"><button onclick="gerarVideo(\'' + a.itemId + '\')">Gerar vídeo</button>' +
+    (refazendo && a.video && a.video.situacao !== 'erro' ? '<button class="secondary" onclick="delete vidRefazer[\'' + a.itemId + '\'];renderVideos()">Cancelar</button>' : '') +
+    (f.permalink ? '<a href="' + esc(f.permalink) + '" target="_blank" class="muted">ver anúncio</a>' : '') + '</div>' +
+    '</div></div>';
+}
+
+function painelDoVideo(a) {
+  const s = a.video && a.video.situacao;
+  if (!s || s === 'erro') return (s === 'erro' ? '<div class="insight bad" style="margin-bottom:10px">' + esc(a.video.erro || 'Erro') + '</div>' : '') + editorDoVideo(a, s === 'erro');
+  if (s === 'gerando') return '<div class="insight">Gerando o vídeo… leva de 20 segundos a 1 minuto. Esta tela atualiza sozinha.</div>';
+  if (vidRefazer[a.itemId]) return editorDoVideo(a, true);
+  const v = a.video;
+  return '<div class="vid-editor"><video class="vid-player" id="vidPlayer" controls playsinline loop></video><div class="campos">' +
+    '<div><b>' + esc(v.titulo) + '</b></div>' + (v.beneficios.length ? '<div class="muted">' + v.beneficios.map(esc).join(' · ') + '</div>' : '') +
+    '<div class="muted">' + (v.duracao ? v.duracao.toFixed(1).replace('.', ',') + ' s' : '') + (v.bytes ? ' · ' + (v.bytes / 1048576).toFixed(1).replace('.', ',') + ' MB' : '') + (v.geradoEm ? ' · gerado em ' + fmtHora(v.geradoEm) : '') + (v.comPreco ? ' · <span class="vid-aviso">com preço (não use no ML)</span>' : '') + '</div>' +
+    '<div class="row"><button onclick="baixarVideo(\'' + a.itemId + '\')">Baixar MP4</button>' +
+    (s === 'pronto' ? '<button class="secondary" onclick="situacaoVideo(\'' + a.itemId + '\',\'aprovado\')">Aprovar</button>' : '') +
+    '<button class="secondary" onclick="refazerVideo(\'' + a.itemId + '\')">Editar e refazer</button></div>' +
+    (s !== 'publicado'
+      ? '<div class="row"><select class="mini" id="vidOnde"><option>Mercado Livre</option><option>Shopee</option><option>Instagram</option><option>TikTok</option></select><button class="secondary" onclick="situacaoVideo(\'' + a.itemId + '\',\'publicado\')">Marcar como publicado hoje</button></div>'
+      : '<div class="muted">Publicado em ' + esc(fmtDia(v.publicadoEm)) + (v.onde ? ' (' + esc(v.onde) + ')' : '') + '. <a href="#" onclick="situacaoVideo(\'' + a.itemId + '\',\'pronto\');return false">desfazer</a></div>') +
+    '<div class="muted">No ML: menu do perfil → Clips → Enviar vídeo → escolha o anúncio. A revisão leva de 24 a 48 h; se recusarem, me conte o motivo.</div>' +
+    '<div class="vid-aviso" id="vidAviso"></div>' +
+    '</div></div>';
+}
+
+async function refazerVideo(itemId) {
+  vidRefazer[itemId] = true;
+  if (!vidFicha[itemId]) { renderVideos(); await lerFichaVid(itemId); }
+  renderVideos();
+}
+
+function vidConferir() {
+  const av = document.getElementById('vidAviso'); const tit = document.getElementById('vidTitulo');
+  if (!av || !tit) return;
+  const textos = [tit.value].concat([...document.querySelectorAll('.vid-ben')].map(i => i.value));
+  const ruins = textos.filter(t => t && VID_PROIBIDO.test(t));
+  const longos = [...document.querySelectorAll('.vid-ben')].filter(i => i.value.length > 48).length;
+  const msgs = [];
+  if (ruins.length) msgs.push('O ML costuma recusar texto com preço, promoção, frete, contato ou "o melhor": ' + ruins.map(t => '“' + esc(t) + '”').join(', '));
+  if (longos) msgs.push(longos + ' benefício(s) longo(s): o texto vai ser cortado.');
+  if (document.getElementById('vidPreco').checked) msgs.push('Com preço, use só na Shopee e nas redes.');
+  av.innerHTML = msgs.join('<br>');
+}
+
+async function gerarVideo(itemId) {
+  const titulo = document.getElementById('vidTitulo').value.trim();
+  if (!titulo) { alertaVid('Falta o título.'); return; }
+  const beneficios = [...document.querySelectorAll('.vid-ben')].map(i => i.value.trim()).filter(Boolean);
+  try {
+    await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/gerar', { titulo, beneficios, comPreco: document.getElementById('vidPreco').checked });
+    delete vidRefazer[itemId];
+    if (vidBlob[itemId]) { URL.revokeObjectURL(vidBlob[itemId].url); delete vidBlob[itemId]; }
+    carregarVideos();
+  } catch (e) { alertaVid(e.message); }
+}
+function alertaVid(m) { const av = document.getElementById('vidAviso'); if (av) av.textContent = m; }
+
+/** O MP4 vem com a chave no cabeçalho, então o navegador baixa uma vez e monta um endereço local. */
+async function blobDoVideo(itemId) {
+  const a = videos.anuncios.find(x => x.itemId === itemId);
+  const ger = a && a.video && a.video.geradoEm;
+  if (vidBlob[itemId] && vidBlob[itemId].geradoEm === ger) return vidBlob[itemId].url;
+  const headers = {}; if (apiKey()) headers['x-api-key'] = apiKey();
+  const res = await fetch('/api/videos/' + encodeURIComponent(itemId) + '/arquivo', { headers });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const url = URL.createObjectURL(await res.blob());
+  vidBlob[itemId] = { url, geradoEm: ger };
+  return url;
+}
+async function prepararPlayer(itemId) {
+  const p = document.getElementById('vidPlayer'); if (!p) return;
+  try { p.src = await blobDoVideo(itemId); } catch (e) { alertaVid('Não consegui carregar o vídeo: ' + e.message); }
+}
+async function baixarVideo(itemId) {
+  try {
+    const url = await blobDoVideo(itemId);
+    const l = document.createElement('a'); l.href = url; l.download = 'video-' + itemId + '.mp4'; document.body.appendChild(l); l.click(); l.remove();
+  } catch (e) { alertaVid('Não consegui baixar: ' + e.message); }
+}
+async function situacaoVideo(itemId, situacao) {
+  const onde = document.getElementById('vidOnde') ? document.getElementById('vidOnde').value : undefined;
+  try { await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/situacao', { situacao, onde }); carregarVideos(); }
+  catch (e) { alertaVid(e.message); }
 }
 
 load();

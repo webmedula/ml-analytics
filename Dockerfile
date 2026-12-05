@@ -15,10 +15,13 @@ RUN npm run build
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+# v67: ffmpeg gera os videos dos anuncios (aba Videos). As fontes vao em assets/fontes-video.
+RUN apk add --no-cache ffmpeg
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 COPY --from=build /app/dist ./dist
 COPY public ./public
+COPY assets ./assets
 VOLUME ["/app/data"]
 EXPOSE 3010
 CMD ["node", "dist/index.js"]

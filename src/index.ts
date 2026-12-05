@@ -13,6 +13,7 @@ import { estadoDoBanco } from './db/banco';
 import { startSincronizacaoLoop } from './db/ingestao';
 import { startOperacaoLoop } from './core/operacao';
 import { startTinyKeepAlive } from './tiny/tinyOauthClient';
+import { conferirFfmpeg } from './core/videos';
 
 async function main(): Promise<void> {
   // O banco e util, mas nao e condicao pro servico existir: painel, OAuth e varreduras funcionam
@@ -38,6 +39,7 @@ async function main(): Promise<void> {
   startComprasLoop();
   startMercadoLoop();
   startTinyKeepAlive();
+  conferirFfmpeg().then((ok) => { if (!ok) logger.warn('[VIDEOS] ffmpeg nao encontrado: a aba Videos nao vai gerar.'); });
   // Sem banco nao ha o que sincronizar; ligar o loop so encheria o log de erro repetido.
   if (banco.disponivel) {
     startSincronizacaoLoop();
