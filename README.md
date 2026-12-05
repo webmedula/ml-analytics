@@ -1,5 +1,12 @@
 # tiny-analytics
 
+> **v72 (2026-12-05):** radar de produtos — (1) "+0 na semana" em tudo depois de duas buscas no mesmo dia: a comparação agora é com a
+> foto mais recente que tenha pelo menos 5 dias a menos (sem ela, não mostra "na semana" nem "novo"), e o arquivo guarda só a última
+> foto de cada dia; (2) busca em alta de uma palavra só ("cachorro") casava com quase todo produto do tema: agora só contam buscas
+> de 2 ou mais palavras; (3) **preço do ML:** conferido com `/debug/mercado/preco` que o ML não entrega o preço dos concorrentes a este
+> app (`buy_box_winner` null e 403 "At least one policy returned UNAUTHORIZED" em `/products/{id}/items`). A coluna passa a mostrar
+> "ver preço ↗" com o link da página do produto (`mercadolivre.com.br/p/{id}`), e o radar para de repetir a chamada bloqueada.
+>
 > **v71 (2026-12-05):** radar de produtos — temas sem dado do ML ("Dimension CATEGORY with id MLB… not found" em pet, cozinha,
 > ferramentas, camping). O ML não tem lista de mais vendidos/buscas para toda categoria; agora o radar tenta as categorias previstas
 > para o tema e, para cada uma, as que ficam acima dela, até achar uma com lista. Shopee ("error [10000]: System Error", que vai e

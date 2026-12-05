@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assinaturaAliexpress, assinaturaShopee, buscaCasaComTitulo, ideiasDaFoto, ideiasDoTema, lerAliexpress, lerShopee, limparTemas,
-  ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
+  fotoParaComparar, umaPorDia, ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
 } from './radarProdutos';
 
 const tema = (p: Partial<TemaNaFoto>): TemaNaFoto => ({ tema: 'pet', shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [], ...p });
@@ -30,6 +30,7 @@ describe('radar de produtos', () => {
     expect(semelhanca(a, palavrasDoTitulo('Coleira de couro pet'))).toBe(0);
     expect(buscaCasaComTitulo('tapete higienico', a)).toBe(true);
     expect(buscaCasaComTitulo('pet', a)).toBe(false);
+    expect(buscaCasaComTitulo('tapete', a)).toBe(false); // uma palavra so e generica demais
     expect(buscaCasaComTitulo('bebedouro gato', a)).toBe(false);
   });
 
@@ -91,6 +92,15 @@ describe('radar de produtos', () => {
     expect(r).toEqual({ categoria: c('A1'), valor: ['A1'] });
     await expect(primeiraQueResponde(ordem, async () => { throw new Error('fora'); })).rejects.toThrow('fora');
     await expect(primeiraQueResponde(ordem, async () => [])).rejects.toThrow('nenhuma categoria');
+  });
+
+  it('compara com a foto de pelo menos 5 dias antes e guarda uma por dia', () => {
+    const f = (data: string) => ({ data });
+    const fotos = [f('2026-11-30T12:00:00Z'), f('2026-12-05T14:25:00Z'), f('2026-12-05T14:48:00Z'), f('2026-12-07T12:00:00Z')];
+    expect(fotoParaComparar(fotos)).toEqual(f('2026-11-30T12:00:00Z'));
+    expect(fotoParaComparar(fotos.slice(1))).toBeNull(); // so fotos recentes: sem comparacao
+    expect(fotoParaComparar([])).toBeNull();
+    expect(umaPorDia(fotos).map((x) => x.data)).toEqual(['2026-11-30T12:00:00Z', '2026-12-05T14:48:00Z', '2026-12-07T12:00:00Z']);
   });
 
   it('limpa a lista de temas', () => {
