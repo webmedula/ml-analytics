@@ -13,6 +13,7 @@ import { assistenteRoutes } from './routes/assistente';
 import { promocoesRoutes } from './routes/promocoes';
 import { mercadoRoutes } from './routes/mercado';
 import { operacaoRoutes } from './routes/operacao';
+import { videosRoutes } from './routes/videos';
 import { vitrineB2bRoutes } from './routes/vitrineB2b';
 import { radarProdutosRoutes } from './routes/radarProdutos';
 
@@ -91,6 +92,7 @@ export function buildServer() {
   app.register(mercadoRoutes);
   // v58: metricas dos anuncios por dia (aba Operacao).
   app.register(operacaoRoutes);
+  app.register(videosRoutes);
   // v67: radar de produtos (Shopee + AliExpress + ML).
   app.register(radarProdutosRoutes);
   // v68: fotos, categoria e descricao dos anuncios para o portal de atacado
