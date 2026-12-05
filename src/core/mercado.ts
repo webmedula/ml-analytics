@@ -238,6 +238,9 @@ export async function maisVendidosDaCategoria(categoriaId: string): Promise<Item
           titulo = p?.name ?? null;
           preco = p?.buy_box_winner?.price ?? null;
           link = p?.permalink ?? null;
+          // v68: o ML muitas vezes devolve o produto sem buy_box_winner (preco vinha vazio no radar).
+          // Ai vale o menor preco entre os anuncios do produto.
+          if (preco == null) preco = await menorPrecoDoProduto(id);
           nosso = !!nossos?.produtos.has(id) || (!!nossos && p?.buy_box_winner?.seller_id === nossos.sellerId);
         } catch {
           nosso = !!nossos?.produtos.has(id);
@@ -247,6 +250,21 @@ export async function maisVendidosDaCategoria(categoriaId: string): Promise<Item
     }
     return saida.sort((a, b) => a.posicao - b.posicao);
   });
+}
+
+/** Menor preco de uma lista de anuncios de catalogo (/products/{id}/items). Pura. */
+export function menorPreco(resultados: Array<{ price?: unknown }> | undefined): number | null {
+  const precos = (resultados || []).map((x) => x?.price).filter((v): v is number => typeof v === 'number' && v > 0);
+  return precos.length ? Math.min(...precos) : null;
+}
+
+async function menorPrecoDoProduto(produtoId: string): Promise<number | null> {
+  try {
+    const r = await mlGet<any>(`/products/${produtoId}/items?limit=50`);
+    return menorPreco(r?.results);
+  } catch {
+    return null;
+  }
 }
 
 export async function tendencias(categoriaId?: string): Promise<Tendencia[]> {
