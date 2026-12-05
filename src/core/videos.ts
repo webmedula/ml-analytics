@@ -10,7 +10,7 @@ import { vendasPorAnuncioNoPeriodo, visitasPorAnuncioNoPeriodo } from '../db/ban
 import { hojeBrasilia, somarDias } from './operacao';
 
 /**
- * v68: VIDEOS DOS ANUNCIOS — video curto vertical (9:16, ~15 s) feito das fotos e da ficha do anuncio.
+ * v69: VIDEOS DOS ANUNCIOS — video curto vertical (9:16, ~15 s) feito das fotos e da ficha do anuncio.
  *
  * Modelo proprio com ffmpeg, sem custo por video:
  *   abertura  -> foto 1 com zoom lento + titulo em faixas laranja
