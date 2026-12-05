@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assinaturaAliexpress, assinaturaShopee, buscaCasaComTitulo, ideiasDaFoto, ideiasDoTema, lerAliexpress, lerShopee, limparTemas,
-  pontosPorVendas, fotoParaComparar, umaPorDia, ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
+  ordenarPorVotos, pontosPorVendas, fotoParaComparar, umaPorDia, ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
 } from './radarProdutos';
 
 const tema = (p: Partial<TemaNaFoto>): TemaNaFoto => ({ tema: 'pet', shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [], ...p });
@@ -109,6 +109,24 @@ describe('radar de produtos', () => {
     expect(Math.round(pontosPorVendas(100_000))).toBe(35);
     expect(pontosPorVendas(50_000_000)).toBe(40);
     expect(pontosPorVendas(0)).toBe(0);
+  });
+
+  it('conta anúncios parecidos na Shopee e estima o faturamento', () => {
+    const t = tema({ shopee: [
+      sh('1.1', 'Mini Processador Alimentos Elétrico USB', 40000, 30), sh('2.1', 'Processador Alimentos Mini Elétrico Sem Fio', 9000, 28),
+      sh('3.1', 'Garrafa Térmica Inox', 5000, 80),
+    ] });
+    const ideias = ideiasDoTema(t, undefined);
+    const proc = ideias.find((i) => i.titulo.startsWith('Mini Processador'))!;
+    expect(proc.shopee).toMatchObject({ parecidos: 1, faturamentoEstimado: 1_200_000, nota: 4.8 });
+    expect(proc.sinais.join(' ')).toContain('1 anúncio parecido');
+    expect(ideias.find((i) => i.titulo.startsWith('Garrafa'))!.shopee!.parecidos).toBe(0);
+  });
+
+  it('a categoria mais votada pelos títulos da Shopee vem antes da do texto do tema', () => {
+    const c = (id: string) => ({ id });
+    expect(ordenarPorVotos([c('HALTER'), c('ELASTICO'), c('HALTER')], [c('LIVROS'), c('HALTER')]).map((x) => x.id)).toEqual(['HALTER', 'ELASTICO', 'LIVROS']);
+    expect(ordenarPorVotos([], [c('LIVROS')]).map((x) => x.id)).toEqual(['LIVROS']); // Shopee falhou: vale o texto do tema
   });
 
   it('limpa a lista de temas', () => {

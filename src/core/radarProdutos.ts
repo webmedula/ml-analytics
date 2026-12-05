@@ -68,8 +68,16 @@ export interface Ideia {
   /** Em quantas fontes apareceu (Shopee, mais vendidos do ML, buscas do ML, AliExpress). */
   fontes: number;
   sinais: string[];
-  shopee: { preco: number | null; vendas: number | null; vendidosNaSemana: number | null; link: string | null; loja: string | null } | null;
-  ml: { posicao: number; antes: number | null; preco: number | null; link: string | null } | null;
+  shopee: {
+    preco: number | null; vendas: number | null; vendidosNaSemana: number | null; link: string | null; loja: string | null;
+    /** v74: nota do produto na Shopee (0 a 5). */
+    nota: number | null;
+    /** v74: preco x vendidos (acumulado). So ordem de grandeza: o preco mudou ao longo do tempo. */
+    faturamentoEstimado: number | null;
+    /** v74: quantos outros anuncios parecidos estao entre os mais vendidos do tema (varias lojas vendendo a mesma coisa). */
+    parecidos: number;
+  } | null;
+  ml: { posicao: number; antes: number | null; preco: number | null; link: string | null; categoria: string | null } | null;
   buscaMl: { termo: string; grupo: Tendencia['grupo'] } | null;
   aliexpress: { preco: number | null; pedidos: number | null; link: string | null; titulo: string } | null;
   /** Preco de venda no Brasil (Shopee, senao ML) dividido pelo preco na AliExpress. */
@@ -197,6 +205,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
   const posAntes = new Map((anterior?.mlMaisVendidos || []).map((m) => [m.id, m.posicao]));
   const haAnterior = !!anterior && (anterior.shopee.length > 0 || anterior.mlMaisVendidos.length > 0);
   const palavrasAli = atual.aliexpress.map((a) => ({ a, p: palavrasDoTitulo(a.titulo) }));
+  const palavrasShopee = atual.shopee.map((x) => ({ s: x, p: palavrasDoTitulo(x.titulo) }));
 
   type Base = { titulo: string; palavras: string[]; shopee: ProdutoShopee | null; ml: ItemMaisVendido | null };
   const bases: Base[] = atual.shopee.map((s) => ({ titulo: s.titulo, palavras: palavrasDoTitulo(s.titulo), shopee: s, ml: null }));
@@ -217,6 +226,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
   const ideias: Ideia[] = [];
   for (const b of bases) {
     const sinais: string[] = [];
+    const sinaisDepois: string[] = [];
     let pontos = 0;
     let fontes = 0;
 
@@ -225,7 +235,17 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
       fontes++;
       const antes = vendasAntes.get(b.shopee.id);
       const naSemana = b.shopee.vendas != null && antes != null && b.shopee.vendas >= antes ? b.shopee.vendas - antes : null;
-      shopee = { preco: b.shopee.preco, vendas: b.shopee.vendas, vendidosNaSemana: naSemana, link: b.shopee.link, loja: b.shopee.loja };
+      const parecidos = palavrasShopee.filter((x) => x.s.id !== b.shopee!.id && semelhanca(b.palavras, x.p) >= 0.6).length;
+      shopee = {
+        preco: b.shopee.preco, vendas: b.shopee.vendas, vendidosNaSemana: naSemana, link: b.shopee.link, loja: b.shopee.loja,
+        nota: b.shopee.nota,
+        faturamentoEstimado: b.shopee.preco != null && b.shopee.vendas != null ? Math.round(b.shopee.preco * b.shopee.vendas) : null,
+        parecidos,
+      };
+      if (parecidos) {
+        pontos += Math.min(12, 4 * parecidos);
+        sinaisDepois.push(`${parecidos} anúncio${parecidos === 1 ? '' : 's'} parecido${parecidos === 1 ? '' : 's'} entre os mais vendidos da Shopee`);
+      }
       if (b.shopee.vendas) {
         // v73: era min(35, 9*log10), que batia no teto com 7,7 mil vendidos e deixava tudo com a mesma nota.
         pontos += pontosPorVendas(b.shopee.vendas);
@@ -241,9 +261,9 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
     if (b.ml) {
       fontes++;
       const antes = posAntes.get(b.ml.id) ?? null;
-      ml = { posicao: b.ml.posicao, antes, preco: b.ml.preco, link: b.ml.link };
+      ml = { posicao: b.ml.posicao, antes, preco: b.ml.preco, link: b.ml.link, categoria: atual.categoriaMl?.nome ?? null };
       pontos += Math.max(5, 25 - b.ml.posicao);
-      sinais.push(`${b.ml.posicao}º mais vendido do ML na categoria`);
+      sinais.push(`${b.ml.posicao}º mais vendido do ML ${atual.categoriaMl?.nome ? `em ${atual.categoriaMl.nome}` : 'na categoria'}`);
       if (haAnterior && anterior!.mlMaisVendidos.length) {
         if (antes == null) {
           pontos += 10;
@@ -282,6 +302,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
     const novo = haAnterior && ((b.shopee ? !vendasAntes.has(b.shopee.id) : true) && (b.ml ? !posAntes.has(b.ml.id) : true));
     if (novo && !sinais.includes('entrou na lista do ML esta semana')) sinais.push('novo no radar');
 
+    sinais.push(...sinaisDepois);
     ideias.push({
       titulo: b.titulo,
       tema: atual.tema,
@@ -419,11 +440,44 @@ export function ordemDeTentativa<T extends { id: string }>(previstas: T[], acima
   return out.slice(0, max);
 }
 
-async function categoriasParaTentar(tema: string): Promise<Array<{ id: string; nome: string }>> {
-  const previstas = await categoriasPorTexto(tema);
+/**
+ * v74: a categoria do ML saia so do TEXTO do tema, e o ML erra feio com temas vagos ("academia em casa" virava
+ * livros). Agora os mais vendidos da Shopee do tema votam: o ML preve a categoria de cada titulo e ganha a mais
+ * votada. O texto do tema fica como reserva (e e o unico caminho quando a Shopee falha). Subimos no maximo 2
+ * niveis acima de cada categoria, para nao cair numa categoria larga demais.
+ */
+async function categoriasParaTentar(tema: string, titulosShopee: string[]): Promise<Array<{ id: string; nome: string }>> {
+  const votos: Array<{ id: string; nome: string }> = [];
+  for (const titulo of titulosShopee.slice(0, 6)) {
+    try {
+      const c = (await categoriasPorTexto(titulo.slice(0, 80)))[0];
+      if (c) votos.push(c);
+    } catch {
+      /* um titulo sem previsao nao atrapalha */
+    }
+  }
+  const doTema = await categoriasPorTexto(tema).catch((err) => {
+    if (!votos.length) throw err;
+    return [];
+  });
+  const previstas = ordenarPorVotos(votos, doTema);
   const acima = [];
-  for (const p of previstas) acima.push(await categoriasAcima(p.id));
+  for (const p of previstas) acima.push((await categoriasAcima(p.id)).slice(0, 2));
   return ordemDeTentativa(previstas, acima);
+}
+
+/** Categorias mais votadas primeiro (empate: a que apareceu antes); depois as de reserva, sem repetir. Pura. */
+export function ordenarPorVotos<T extends { id: string }>(votos: T[], reserva: T[], max = 3): T[] {
+  const conta = new Map<string, { c: T; n: number; ordem: number }>();
+  votos.forEach((c, i) => {
+    const x = conta.get(c.id);
+    if (x) x.n++;
+    else conta.set(c.id, { c, n: 1, ordem: i });
+  });
+  const votadas = [...conta.values()].sort((a, b) => b.n - a.n || a.ordem - b.ordem).map((x) => x.c);
+  const out = [...votadas];
+  for (const r of reserva) if (!conta.has(r.id)) out.push(r);
+  return out.slice(0, max);
 }
 
 /** Primeira candidata em que `f` responde com lista nao vazia. Se nenhuma, devolve o erro da primeira. */
@@ -463,7 +517,7 @@ async function fotografarTema(tema: string): Promise<TemaNaFoto> {
     // v71: o ML nao tem lista de mais vendidos/buscas para toda categoria ("Dimension CATEGORY ... not found").
     // Tenta as categorias que ele preve para o tema e, para cada uma, as que ficam acima dela.
     let candidatas: Array<{ id: string; nome: string }> = [];
-    await tentar('Mercado Livre (categoria do tema)', async () => void (candidatas = await categoriasParaTentar(tema)), false);
+    await tentar('Mercado Livre (categoria do tema)', async () => void (candidatas = await categoriasParaTentar(tema, t.shopee.map((x) => x.titulo))), false);
     if (candidatas.length) {
       await tentar('Mercado Livre (mais vendidos)', async () => {
         const r = await primeiraQueResponde(candidatas, (c) => maisVendidosDaCategoria(c.id));
