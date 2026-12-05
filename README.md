@@ -8,6 +8,8 @@
 > em casa" trazia livros). Agora os 6 mais vendidos da Shopee do tema votam (o ML prevê a categoria de cada título e ganha a mais
 > votada); o texto do tema fica de reserva e a subida de categoria para em 2 níveis. A aba mostra o nome da categoria usada
 > ("4º em Carregadores"). Esta parte vale a partir da próxima busca.
+> O aviso "N tema(s) com fonte que não respondeu" saiu do topo da aba; os erros ficam numa linha fechada no rodapé ("Detalhes
+> técnicos da última busca").
 >
 > **v73 (2026-12-05):** radar de produtos — (1) a aba recebia só as 100 ideias de maior nota de todos os temas juntos, então ao
 > filtrar um tema (ex.: acessórios carro) sumiam os mais vendidos do ML dele e parte da Shopee; agora vem tudo; (2) a nota por

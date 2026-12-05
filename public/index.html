@@ -2033,10 +2033,6 @@ function renderRadar() {
     return;
   }
 
-  if ((r.errosPorTema || []).length) {
-    h += '<details open style="margin:8px 0"><summary class="muted">⚠️ ' + r.errosPorTema.length + ' tema(s) com fonte que não respondeu</summary>' +
-      r.errosPorTema.map(e => '<div class="muted"><b>' + esc(e.tema) + '</b>: ' + esc(e.erros.join('; ')) + '</div>').join('') + '</details>';
-  }
 
   const temas = [...new Set(r.ideias.map(i => i.tema))];
   h += '<div class="row" style="margin:10px 0;flex-wrap:wrap">' +
@@ -2069,6 +2065,12 @@ function renderRadar() {
     ? '<div class="table-scroll"><table><thead><tr><th>Pontos</th><th></th><th>Produto e sinais</th><th class="num">Shopee</th><th class="num">Mercado Livre</th><th class="num" title="Preço de hoje vezes o total vendido. Só ordem de grandeza.">Faturou na Shopee (estimado)</th><th class="num" title="Outros anúncios parecidos entre os mais vendidos do tema na Shopee">Parecidos</th>' + (comAli ? '<th class="num">AliExpress (origem)</th><th class="num" title="Preço de venda no Brasil dividido pelo preço na AliExpress">Venda ÷ origem</th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="muted" style="margin-top:8px">O Mercado Livre não informa o preço dos concorrentes para o nosso aplicativo; use "ver preço" para abrir a página do produto. ' + (comAli ? 'O preço da AliExpress é o de varejo para o Brasil, só uma referência: o custo de importação em volume costuma ser bem menor. ' : '') + '"Faturou na Shopee" é o preço de hoje vezes o total vendido desde que o anúncio existe, só para ordem de grandeza. A ligação entre as fontes é feita pelo título, então confira o produto no link antes de decidir.</div>'
     : '<div class="muted">Nenhuma ideia neste filtro.</div>';
+  // v74: o aviso de fonte que nao respondeu saiu do topo (a Shopee falha de vez em quando e o radar ja tenta de novo
+  // sozinho). Fica so esta linha fechada no rodape, para diagnostico.
+  if ((r.errosPorTema || []).length) {
+    h += '<details style="margin-top:10px"><summary class="muted" style="font-size:12px">Detalhes técnicos da última busca</summary>' +
+      r.errosPorTema.map(e => '<div class="muted" style="font-size:12px"><b>' + esc(e.tema) + '</b>: ' + esc(e.erros.join('; ')) + '</div>').join('') + '</details>';
+  }
   document.getElementById('radarBody').innerHTML = h;
 }
 </script>
