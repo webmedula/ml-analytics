@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filhosDoProduto, precoDaFaixa, menorPreco, agruparTendencias, compararCategoria, contarCategorias, deveTirarFoto, pareceIdDeCategoria, textoDoRadar, CategoriaNaFoto } from './mercado';
+import { ordemDeSubida, filhosDoProduto, precoDaFaixa, menorPreco, agruparTendencias, compararCategoria, contarCategorias, deveTirarFoto, pareceIdDeCategoria, textoDoRadar, CategoriaNaFoto } from './mercado';
 
 const item = (id: string, posicao: number, nosso = false, titulo = `Produto ${id}`) => ({ id, posicao, tipo: 'PRODUCT', titulo, preco: 10, nosso, link: null });
 const cat = (maisVendidos: any[], termos: string[] = []): CategoriaNaFoto => ({
@@ -27,6 +27,12 @@ describe('mercado', () => {
     expect(precoDaFaixa({})).toBeNull();
     expect(filhosDoProduto({ children_ids: ['MLB1', 'MLB2'] })).toEqual(['MLB1', 'MLB2']);
     expect(filhosDoProduto({})).toEqual([]);
+  });
+
+  it('sobe da categoria para a raiz', () => {
+    const caminho = [{ id: 'MLB1', name: 'Animais' }, { id: 'MLB2', name: 'Gatos' }, { id: 'MLB3', name: 'Fontes' }];
+    expect(ordemDeSubida(caminho, 'MLB3')).toEqual([{ id: 'MLB2', nome: 'Gatos' }, { id: 'MLB1', nome: 'Animais' }]);
+    expect(ordemDeSubida(undefined, 'MLB3')).toEqual([]);
   });
 
   it('reconhece id de categoria', () => {

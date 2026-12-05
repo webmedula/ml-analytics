@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assinaturaAliexpress, assinaturaShopee, buscaCasaComTitulo, ideiasDaFoto, ideiasDoTema, lerAliexpress, lerShopee, limparTemas,
-  palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
+  ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
 } from './radarProdutos';
 
 const tema = (p: Partial<TemaNaFoto>): TemaNaFoto => ({ tema: 'pet', shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [], ...p });
@@ -78,6 +78,19 @@ describe('radar de produtos', () => {
     expect(t).toContain('vende por R$ 90,00');
     expect(t).not.toContain('Ração');
     expect(t).toContain('1 tema(s) com fonte fora do ar');
+  });
+
+  it('tenta a categoria prevista, depois as de cima', async () => {
+    const c = (id: string) => ({ id, nome: id });
+    const ordem = ordemDeTentativa([c('A3'), c('B2')], [[c('A2'), c('A1')], [c('A1'), c('B1')]]);
+    expect(ordem.map((x) => x.id)).toEqual(['A3', 'A2', 'A1', 'B2', 'B1']);
+    const r = await primeiraQueResponde(ordem, async (x) => {
+      if (x.id === 'A3') throw new Error('Dimension CATEGORY with id A3 not found');
+      return x.id === 'A2' ? [] : [x.id];
+    });
+    expect(r).toEqual({ categoria: c('A1'), valor: ['A1'] });
+    await expect(primeiraQueResponde(ordem, async () => { throw new Error('fora'); })).rejects.toThrow('fora');
+    await expect(primeiraQueResponde(ordem, async () => [])).rejects.toThrow('nenhuma categoria');
   });
 
   it('limpa a lista de temas', () => {
