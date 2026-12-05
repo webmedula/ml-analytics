@@ -12,6 +12,7 @@ import { filtrarPromocoes } from '../core/promocoesConsulta';
 import { promocoesVencendo } from '../core/promocoesAcompanhamentoConsulta';
 import { consultarOperacao } from '../core/operacao';
 import { consultaBusca, consultaConcorrencia, consultaMaisVendidos, consultaRadar, consultaTendencias } from '../core/mercado';
+import { consultarRadarDeProdutos } from '../core/radarProdutos';
 
 /**
  * FERRAMENTAS DO ASSISTENTE.
@@ -259,6 +260,21 @@ export const FERRAMENTAS: DefinicaoDeFerramenta[] = [
       'de mais vendidos (subiu/caiu/saiu), quem entrou na lista, quem subiu forte e buscas em alta. resumoEmTexto vem pronto. ' +
       'A foto e tirada toda segunda de manha; use para "o que mudou no mercado?".',
     input_schema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'radar_produtos',
+    description:
+      'RADAR DE PRODUTOS (v67): ideias de produto NOVO para vender, que a MCS ainda nao vende. Cruza os mais vendidos da Shopee, ' +
+      'os mais vendidos e as buscas em alta do Mercado Livre e os mais pedidos da AliExpress (preco na origem), por tema ' +
+      '(pet, casa, cozinha...). Cada ideia traz pontos (0-100), em quantas fontes apareceu, os sinais e os precos. ' +
+      'Foto semanal (segunda de manha). resumoEmTexto vem pronto. Use para "o que esta viralizando?", "que produto novo vale a pena?".',
+    input_schema: {
+      type: 'object',
+      properties: {
+        tema: { type: 'string', description: 'filtra por tema (ex.: pet). Vazio = todos.' },
+        limite: { type: 'integer', description: 'quantas ideias (padrao 15)' },
+      },
+    },
   },
   {
     name: 'operacao_geral',
@@ -538,6 +554,11 @@ export async function executarFerramenta(nome: string, entrada: any): Promise<un
 
     case 'mercado_radar':
       return consultaRadar();
+
+    case 'radar_produtos': {
+      const r = consultarRadarDeProdutos({ tema: entrada?.tema ? String(entrada.tema) : undefined, limite: limitar(entrada?.limite, 15, 40) });
+      return { ...r, andamento: undefined, ideias: r.ideias.map((i) => ({ ...i, imagem: undefined })) };
+    }
 
     case 'operacao_geral': {
       const r = consultarOperacao(limitar(entrada?.dias, 7, 90));

@@ -90,6 +90,10 @@
   .op-evol { display: flex; gap: 22px; flex-wrap: wrap; padding: 6px 0; }
   .op-evol div { font-size: 12px; color: var(--text-dim); }
   .panel h2.op-sec { margin-top: 26px; }
+  .radar-img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; background: var(--panel-2); display: block; }
+  .radar-pts { display: inline-block; min-width: 34px; text-align: center; font-weight: 700; border-radius: 6px; padding: 3px 6px; background: var(--mcs-marca-clara); color: var(--mcs-marca-escura); }
+  .radar-fontes { display: flex; gap: 14px; flex-wrap: wrap; margin: 4px 0 12px; font-size: 13px; }
+  .radar-temas { width: 100%; min-height: 60px; margin: 8px 0; }
 .auto-box { border: 1px solid var(--border, #e2e8f0); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
 .auto-cab { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .auto-chaves { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -138,6 +142,7 @@
     <button class="tab" data-aba="custos" onclick="setAba('custos')">Custos</button>
     <button class="tab" data-aba="compras" onclick="setAba('compras')">Compras</button>
     <button class="tab" data-aba="videos" onclick="setAba('videos')">Vídeos</button>
+    <button class="tab" data-aba="radar" onclick="setAba('radar')">Radar de produtos</button>
   </div>
 
   <section class="panel" id="keyPanel" style="display:none">
@@ -255,6 +260,14 @@
     </div>
     <div id="comprasBody"><div class="muted">Abra a aba para montar o planejamento.</div></div>
   </section>
+
+  <section class="panel aba-radar" style="display:none">
+    <div class="detail-head">
+      <h2 style="margin:0">Radar de produtos</h2>
+      <div class="row" id="radarControls"></div>
+    </div>
+    <div id="radarBody"><div class="muted">Abra a aba para carregar.</div></div>
+  </section>
 </main>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
@@ -309,6 +322,8 @@ function setAba(nova) {
   document.querySelector('.aba-custos').style.display = nova === 'custos' ? '' : 'none';
   document.querySelector('.aba-compras').style.display = nova === 'compras' ? '' : 'none';
   document.querySelector('.aba-videos').style.display = nova === 'videos' ? '' : 'none';
+  document.querySelector('.aba-radar').style.display = nova === 'radar' ? '' : 'none';
+  if (nova === 'radar') carregarRadar();
   if (nova === 'operacao') carregarOperacao();
   if (nova === 'desempenho') renderDesempenho();
   if (nova === 'reposicao') renderReposicao();
@@ -1949,6 +1964,108 @@ async function situacaoVideo(itemId, situacao) {
 }
 
 load();
+// ---------------------------------------------------------------- v67: Radar de produtos
+let radar = null;
+let radarTema = '';
+let radarTimer = null;
+
+async function carregarRadar() {
+  const el = document.getElementById('radarBody');
+  if (!radar) el.innerHTML = '<div class="muted">Carregando…</div>';
+  try {
+    radar = await api('/api/radar-produtos');
+    renderRadar();
+    clearTimeout(radarTimer);
+    if (radar.andamento && radar.andamento.rodando && aba === 'radar') radarTimer = setTimeout(carregarRadar, 5000);
+  } catch (e) {
+    el.innerHTML = '<div class="muted">Não deu para carregar o radar: ' + esc(e.message) + '</div>';
+  }
+}
+
+async function buscarRadarAgora() {
+  try { await apiPost('/api/radar-produtos/foto'); } catch (e) { alertaRadar(e.message); return; }
+  carregarRadar();
+}
+
+function alertaRadar(msg) {
+  const el = document.getElementById('radarAviso');
+  if (el) el.textContent = msg;
+}
+
+async function salvarTemasRadar() {
+  const temas = document.getElementById('radarTemas').value;
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey()) headers['x-api-key'] = apiKey();
+  const res = await fetch('/api/radar-produtos/temas', { method: 'PUT', headers, body: JSON.stringify({ temas }) });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { alertaRadar(d.mensagem || 'Não deu para salvar.'); return; }
+  alertaRadar('Temas salvos. Valem a partir da próxima busca.');
+  radar.temas = d.temas;
+}
+
+function setRadarTema(t) { radarTema = t; renderRadar(); }
+
+function renderRadar() {
+  const r = radar; if (!r) return;
+  const and = r.andamento || {};
+  document.getElementById('radarControls').innerHTML =
+    (r.fotoAtual ? '<span class="muted">Última busca: ' + fmtHora(r.fotoAtual) + '</span>' : '') +
+    '<button class="secondary" onclick="buscarRadarAgora()"' + (and.rodando ? ' disabled' : '') + '>' +
+    (and.rodando ? 'Buscando… ' + and.feitos + '/' + and.total : 'Buscar agora') + '</button>';
+
+  const f = r.fontes || {};
+  const luz = (ok, nome, falta) => '<span>' + (ok ? '🟢' : '⚪') + ' ' + nome + (ok ? '' : ' <span class="muted">(' + falta + ')</span>') + '</span>';
+  let h = '<div class="muted">Ideias de produto novo: o que mais vende na Shopee e no Mercado Livre, as buscas que estão crescendo e o preço na AliExpress. ' +
+    'Quanto mais fontes apontam o mesmo produto, mais forte o sinal. A busca roda sozinha toda segunda de manhã.</div>' +
+    '<div class="radar-fontes">' +
+    luz(f.mercadoLivre, 'Mercado Livre', 'desconectado') +
+    luz(f.shopee, 'Shopee', 'falta a chave de afiliado') +
+    luz(f.aliexpress, 'AliExpress', 'falta a chave de afiliado') + '</div>' +
+    '<div class="muted" id="radarAviso">' + (and.ultimaFalha ? 'A última busca falhou: ' + esc(and.ultimaFalha) : '') + '</div>';
+
+  h += '<details style="margin:8px 0"><summary class="muted">Temas pesquisados (' + (r.temas || []).length + ')</summary>' +
+    '<textarea class="radar-temas" id="radarTemas">' + esc((r.temas || []).join(', ')) + '</textarea>' +
+    '<div class="row"><button class="secondary" onclick="salvarTemasRadar()">Salvar temas</button>' +
+    '<span class="muted">Separe por vírgula. Use palavras de busca, como "pet" ou "organizador casa".</span></div></details>';
+
+  if (!r.disponivel) {
+    document.getElementById('radarBody').innerHTML = h + '<div class="muted" style="margin-top:12px">' + esc(r.mensagem || 'Sem dados ainda.') + '</div>';
+    return;
+  }
+
+  if ((r.errosPorTema || []).length) {
+    h += '<details style="margin:8px 0"><summary class="muted">⚠️ ' + r.errosPorTema.length + ' tema(s) com fonte que não respondeu</summary>' +
+      r.errosPorTema.map(e => '<div class="muted"><b>' + esc(e.tema) + '</b>: ' + esc(e.erros.join('; ')) + '</div>').join('') + '</details>';
+  }
+
+  const temas = [...new Set(r.ideias.map(i => i.tema))];
+  h += '<div class="row" style="margin:10px 0;flex-wrap:wrap">' +
+    '<button class="chip' + (radarTema === '' ? ' active' : '') + '" onclick="setRadarTema(\'\')">Todos</button>' +
+    temas.map(t => '<button class="chip' + (radarTema === t ? ' active' : '') + '" data-t="' + esc(t) + '" onclick="setRadarTema(this.dataset.t)">' + esc(t) + '</button>').join('') + '</div>';
+
+  const lista = r.ideias.filter(i => !radarTema || i.tema === radarTema);
+  const link = (url, txt) => url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + txt + '</a>' : txt;
+  const rows = lista.map(i => {
+    const sh = i.shopee, ml = i.ml, ali = i.aliexpress;
+    return '<tr>' +
+      '<td><span class="radar-pts">' + i.pontos + '</span></td>' +
+      '<td>' + (i.imagem ? '<img class="radar-img" loading="lazy" referrerpolicy="no-referrer" src="' + esc(i.imagem) + '" alt="">' : '') + '</td>' +
+      '<td><div>' + esc(i.titulo) + (i.novoNoRadar ? ' <span class="tag novo">novo</span>' : '') + '</div>' +
+        '<div class="muted" style="font-size:12px">' + esc(i.tema) + ' · ' + i.fontes + ' fonte' + (i.fontes === 1 ? '' : 's') + '</div>' +
+        i.sinais.map(s => '<div class="op-motivo">' + esc(s) + '</div>').join('') + '</td>' +
+      '<td class="num">' + (sh ? link(sh.link, fmtMoney(sh.preco)) + '<div class="muted" style="font-size:12px">' + fmtN(sh.vendas) + ' vendidos' + (sh.vendidosNaSemana != null ? '<br>+' + fmtN(sh.vendidosNaSemana) + ' na semana' : '') + '</div>' : '—') + '</td>' +
+      '<td class="num">' + (ml ? link(ml.link, fmtMoney(ml.preco)) + '<div class="muted" style="font-size:12px">' + ml.posicao + 'º da categoria' + (ml.antes != null && ml.antes !== ml.posicao ? '<br>era ' + ml.antes + 'º' : '') + '</div>' : '—') + '</td>' +
+      '<td class="num">' + (ali ? link(ali.link, fmtMoney(ali.preco)) + '<div class="muted" style="font-size:12px">' + (ali.pedidos != null ? fmtN(ali.pedidos) + ' pedidos' : '') + '</div>' : '—') + '</td>' +
+      '<td class="num">' + (i.vezesOPrecoDaOrigem ? String(i.vezesOPrecoDaOrigem).replace('.', ',') + 'x' : '—') + '</td>' +
+      '</tr>';
+  }).join('');
+
+  h += rows
+    ? '<div class="table-scroll"><table><thead><tr><th>Pontos</th><th></th><th>Produto e sinais</th><th class="num">Shopee</th><th class="num">Mercado Livre</th><th class="num">AliExpress (origem)</th><th class="num" title="Preço de venda no Brasil dividido pelo preço na AliExpress">Venda ÷ origem</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="muted" style="margin-top:8px">O preço da AliExpress é o de varejo para o Brasil, só uma referência: o custo de importação em volume costuma ser bem menor. A ligação entre as fontes é feita pelo título, então confira o produto no link antes de decidir.</div>'
+    : '<div class="muted">Nenhuma ideia neste filtro.</div>';
+  document.getElementById('radarBody').innerHTML = h;
+}
 </script>
 
 <div id="promoModal" onclick="if (event.target === this) fecharAdesao()">
@@ -1960,6 +2077,7 @@ load();
     <div id="promoModalBody"></div>
   </div>
 </div>
-<script src="/mcs-menu.js" data-sistema="analytics" data-secoes="#tabs [data-aba]"></script>
+<script src="/mcs-menu.js" data-sistema="analytics" data-secoes="#tabs [data-aba]">
+</script>
 </body>
 </html>

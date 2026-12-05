@@ -14,6 +14,7 @@ import { promocoesRoutes } from './routes/promocoes';
 import { mercadoRoutes } from './routes/mercado';
 import { operacaoRoutes } from './routes/operacao';
 import { videosRoutes } from './routes/videos';
+import { radarProdutosRoutes } from './routes/radarProdutos';
 
 export function buildServer() {
   const app = Fastify({ logger: false });
@@ -91,6 +92,8 @@ export function buildServer() {
   // v58: metricas dos anuncios por dia (aba Operacao).
   app.register(operacaoRoutes);
   app.register(videosRoutes);
+  // v67: radar de produtos (Shopee + AliExpress + ML).
+  app.register(radarProdutosRoutes);
 
   app.setErrorHandler((err, _req, reply) => {
     logger.error('Erro nao tratado:', err.message, err.stack);

@@ -9,6 +9,7 @@ import { startPromocoesAuto } from './core/promocoesAuto';
 import { startFichasLoop } from './core/lucro';
 import { startComprasLoop } from './core/compras';
 import { startMercadoLoop } from './core/mercado';
+import { startRadarProdutosLoop } from './core/radarProdutos';
 import { estadoDoBanco } from './db/banco';
 import { startSincronizacaoLoop } from './db/ingestao';
 import { startOperacaoLoop } from './core/operacao';
@@ -38,6 +39,7 @@ async function main(): Promise<void> {
   startFichasLoop();
   startComprasLoop();
   startMercadoLoop();
+  startRadarProdutosLoop();
   startTinyKeepAlive();
   conferirFfmpeg().then((ok) => { if (!ok) logger.warn('[VIDEOS] ffmpeg nao encontrado: a aba Videos nao vai gerar.'); });
   // Sem banco nao ha o que sincronizar; ligar o loop so encheria o log de erro repetido.

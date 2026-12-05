@@ -4,7 +4,7 @@ import { caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, 
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 
 /**
- * v67: aba Videos.
+ * v68: aba Vídeos.
  * - GET  /api/videos?limite=20: os que mais vendem (30 dias) + o video de cada um + antes/depois.
  * - GET  /api/videos/:itemId/ficha: titulo, fotos e beneficios sugeridos (do ML) para editar antes de gerar.
  * - POST /api/videos/:itemId/gerar {titulo, beneficios[], comPreco}: entra na fila; a aba acompanha.
