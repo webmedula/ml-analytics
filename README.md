@@ -1,5 +1,13 @@
 # tiny-analytics
 
+> **v75 (2026-12-05):** radar de produtos — **YouTube** como fonte de procura. Para os 5 produtos mais vendidos de cada tema, busca
+> os vídeos publicados nos últimos 30 dias no Brasil (YouTube Data API v3, oficial) e soma as visualizações dos 10 mais vistos.
+> Com 1.000+ visualizações conta como mais uma fonte e soma até 15 pontos; a aba ganha a coluna "YouTube (30 dias)" com link para o
+> vídeo mais visto. Variável: `YOUTUBE_API_KEY` (Google Cloud > APIs > YouTube Data API v3 > chave de API); opcional
+> `RADAR_YOUTUBE_POR_TEMA=5`. Cota: cada busca custa 100 das 10.000 unidades diárias (uma foto = ~6.000); a mesma consulta feita no
+> mesmo dia é reaproveitada, e se a cota acabar o radar segue sem o YouTube. `/debug/radar-produtos?key=&tema=` mostra também a
+> resposta crua do YouTube (formato ainda não conferido com chave real).
+>
 > **v74 (2026-12-05):** radar de produtos — sem a AliExpress ligada, as colunas "AliExpress (origem)" e "Venda ÷ origem" ficavam
 > vazias. Agora só aparecem com a fonte ligada, e entram duas colunas com o que a Shopee já entrega: **Faturou na Shopee (estimado)**
 > (preço de hoje × total vendido, ordem de grandeza) e **Parecidos** (outros anúncios parecidos entre os mais vendidos do tema, sinal

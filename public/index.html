@@ -2015,12 +2015,13 @@ function renderRadar() {
 
   const f = r.fontes || {};
   const luz = (ok, nome, falta) => '<span>' + (ok ? '🟢' : '⚪') + ' ' + nome + (ok ? '' : ' <span class="muted">(' + falta + ')</span>') + '</span>';
-  let h = '<div class="muted">Ideias de produto novo: o que mais vende na Shopee e no Mercado Livre, as buscas que estão crescendo e o preço na AliExpress. ' +
+  let h = '<div class="muted">Ideias de produto novo: o que mais vende na Shopee e no Mercado Livre, as buscas que estão crescendo, a atenção no YouTube e o preço na AliExpress. ' +
     'Quanto mais fontes apontam o mesmo produto, mais forte o sinal. A busca roda sozinha toda segunda de manhã.</div>' +
     '<div class="radar-fontes">' +
     luz(f.mercadoLivre, 'Mercado Livre', 'desconectado') +
     luz(f.shopee, 'Shopee', 'falta a chave de afiliado') +
-    luz(f.aliexpress, 'AliExpress', 'falta a chave de afiliado') + '</div>' +
+    luz(f.aliexpress, 'AliExpress', 'falta a chave de afiliado') +
+    luz(f.youtube, 'YouTube', 'falta a chave') + '</div>' +
     '<div class="muted" id="radarAviso">' + (and.ultimaFalha ? 'A última busca falhou: ' + esc(and.ultimaFalha) : '') + '</div>';
 
   h += '<details style="margin:8px 0"><summary class="muted">Temas pesquisados (' + (r.temas || []).length + ')</summary>' +
@@ -2044,8 +2045,11 @@ function renderRadar() {
   // v74: as colunas da AliExpress so aparecem com a fonte ligada (ou se a foto ja trouxer dado dela).
   const comAli = !!(r.fontes && r.fontes.aliexpress) || r.ideias.some(i => i.aliexpress);
   const fmtMilhar = n => n >= 1e6 ? 'R$ ' + String(Math.round(n / 1e5) / 10).replace('.', ',') + ' mi' : n >= 1e3 ? 'R$ ' + Math.round(n / 1e3) + ' mil' : fmtMoney(n);
+  // v75: coluna do YouTube so com a fonte ligada (ou se a foto ja trouxer dado dela).
+  const comYt = !!(r.fontes && r.fontes.youtube) || r.ideias.some(i => i.youtube);
+  const fmtViews = n => n >= 1e6 ? String(Math.round(n / 1e5) / 10).replace('.', ',') + ' mi' : n >= 1e3 ? Math.round(n / 1e3) + ' mil' : String(n);
   const rows = lista.map(i => {
-    const sh = i.shopee, ml = i.ml, ali = i.aliexpress;
+    const sh = i.shopee, ml = i.ml, ali = i.aliexpress, yt = i.youtube;
     return '<tr>' +
       '<td><span class="radar-pts">' + i.pontos + '</span></td>' +
       '<td>' + (i.imagem ? '<img class="radar-img" loading="lazy" referrerpolicy="no-referrer" src="' + esc(i.imagem) + '" alt="">' : '') + '</td>' +
@@ -2056,14 +2060,15 @@ function renderRadar() {
       '<td class="num">' + (ml ? link(ml.link, ml.preco != null ? fmtMoney(ml.preco) : (ml.link ? 'ver preço ↗' : '—')) + '<div class="muted" style="font-size:12px">' + ml.posicao + 'º ' + (ml.categoria ? 'em ' + esc(ml.categoria) : 'da categoria') + (ml.antes != null && ml.antes !== ml.posicao ? '<br>era ' + ml.antes + 'º' : '') + '</div>' : '—') + '</td>' +
       '<td class="num">' + (sh && sh.faturamentoEstimado != null ? fmtMilhar(sh.faturamentoEstimado) : '—') + '</td>' +
       '<td class="num">' + (sh ? (sh.parecidos || '—') : '—') + '</td>' +
+      (comYt ? '<td class="num">' + (yt ? link(yt.maisVisto && yt.maisVisto.link, fmtViews(yt.visualizacoes)) + '<div class="muted" style="font-size:12px">' + yt.videos + ' vídeo' + (yt.videos === 1 ? '' : 's') + (yt.maisVisto ? '<br>mais visto: ' + fmtViews(yt.maisVisto.visualizacoes) : '') + '</div>' : '—') + '</td>' : '') +
       (comAli ?       '<td class="num">' + (ali ? link(ali.link, fmtMoney(ali.preco)) + '<div class="muted" style="font-size:12px">' + (ali.pedidos != null ? fmtN(ali.pedidos) + ' pedidos' : '') + '</div>' : '—') + '</td>' +
       '<td class="num">' + (i.vezesOPrecoDaOrigem ? String(i.vezesOPrecoDaOrigem).replace('.', ',') + 'x' : '—') + '</td>' : '') +
       '</tr>';
   }).join('');
 
   h += rows
-    ? '<div class="table-scroll"><table><thead><tr><th>Pontos</th><th></th><th>Produto e sinais</th><th class="num">Shopee</th><th class="num">Mercado Livre</th><th class="num" title="Preço de hoje vezes o total vendido. Só ordem de grandeza.">Faturou na Shopee (estimado)</th><th class="num" title="Outros anúncios parecidos entre os mais vendidos do tema na Shopee">Parecidos</th>' + (comAli ? '<th class="num">AliExpress (origem)</th><th class="num" title="Preço de venda no Brasil dividido pelo preço na AliExpress">Venda ÷ origem</th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<div class="muted" style="margin-top:8px">O Mercado Livre não informa o preço dos concorrentes para o nosso aplicativo; use "ver preço" para abrir a página do produto. ' + (comAli ? 'O preço da AliExpress é o de varejo para o Brasil, só uma referência: o custo de importação em volume costuma ser bem menor. ' : '') + '"Faturou na Shopee" é o preço de hoje vezes o total vendido desde que o anúncio existe, só para ordem de grandeza. A ligação entre as fontes é feita pelo título, então confira o produto no link antes de decidir.</div>'
+    ? '<div class="table-scroll"><table><thead><tr><th>Pontos</th><th></th><th>Produto e sinais</th><th class="num">Shopee</th><th class="num">Mercado Livre</th><th class="num" title="Preço de hoje vezes o total vendido. Só ordem de grandeza.">Faturou na Shopee (estimado)</th><th class="num" title="Outros anúncios parecidos entre os mais vendidos do tema na Shopee">Parecidos</th>' + (comYt ? '<th class="num" title="Soma das visualizações dos 10 vídeos mais vistos sobre o produto, publicados nos últimos 30 dias no Brasil. Só os mais vendidos de cada tema são consultados.">YouTube (30 dias)</th>' : '') + (comAli ? '<th class="num">AliExpress (origem)</th><th class="num" title="Preço de venda no Brasil dividido pelo preço na AliExpress">Venda ÷ origem</th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="muted" style="margin-top:8px">O Mercado Livre não informa o preço dos concorrentes para o nosso aplicativo; use "ver preço" para abrir a página do produto. ' + (comAli ? 'O preço da AliExpress é o de varejo para o Brasil, só uma referência: o custo de importação em volume costuma ser bem menor. ' : '') + '' + (comYt ? '"YouTube" soma as visualizações dos vídeos do último mês sobre o produto (clique para abrir o mais visto); só os ' + 'mais vendidos de cada tema são consultados. ' : '') + '"Faturou na Shopee" é o preço de hoje vezes o total vendido desde que o anúncio existe, só para ordem de grandeza. A ligação entre as fontes é feita pelo título, então confira o produto no link antes de decidir.</div>'
     : '<div class="muted">Nenhuma ideia neste filtro.</div>';
   // v74: o aviso de fonte que nao respondeu saiu do topo (a Shopee falha de vez em quando e o radar ja tenta de novo
   // sozinho). Fica so esta linha fechada no rodape, para diagnostico.
