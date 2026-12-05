@@ -111,6 +111,18 @@ describe('radar de produtos', () => {
     expect(pontosPorVendas(0)).toBe(0);
   });
 
+  it('conta anúncios parecidos na Shopee e estima o faturamento', () => {
+    const t = tema({ shopee: [
+      sh('1.1', 'Mini Processador Alimentos Elétrico USB', 40000, 30), sh('2.1', 'Processador Alimentos Mini Elétrico Sem Fio', 9000, 28),
+      sh('3.1', 'Garrafa Térmica Inox', 5000, 80),
+    ] });
+    const ideias = ideiasDoTema(t, undefined);
+    const proc = ideias.find((i) => i.titulo.startsWith('Mini Processador'))!;
+    expect(proc.shopee).toMatchObject({ parecidos: 1, faturamentoEstimado: 1_200_000, nota: 4.8 });
+    expect(proc.sinais.join(' ')).toContain('1 anúncio parecido');
+    expect(ideias.find((i) => i.titulo.startsWith('Garrafa'))!.shopee!.parecidos).toBe(0);
+  });
+
   it('limpa a lista de temas', () => {
     expect(limparTemas(' pet, Pet ,\n casa   e jardim ;;')).toEqual(['pet', 'casa e jardim']);
     expect(limparTemas(['a', '', null, 'b'])).toEqual(['a', 'b']);

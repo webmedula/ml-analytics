@@ -1,5 +1,11 @@
 # tiny-analytics
 
+> **v74 (2026-12-05):** radar de produtos — sem a AliExpress ligada, as colunas "AliExpress (origem)" e "Venda ÷ origem" ficavam
+> vazias. Agora só aparecem com a fonte ligada, e entram duas colunas com o que a Shopee já entrega: **Faturou na Shopee (estimado)**
+> (preço de hoje × total vendido, ordem de grandeza) e **Parecidos** (outros anúncios parecidos entre os mais vendidos do tema, sinal
+> de várias lojas vendendo a mesma coisa; soma até 12 pontos na nota). A nota do produto (★) aparece na coluna Shopee. Vale para a
+> foto já guardada, sem nova busca.
+>
 > **v73 (2026-12-05):** radar de produtos — (1) a aba recebia só as 100 ideias de maior nota de todos os temas juntos, então ao
 > filtrar um tema (ex.: acessórios carro) sumiam os mais vendidos do ML dele e parte da Shopee; agora vem tudo; (2) a nota por
 > vendas da Shopee batia no teto com 7,7 mil vendidos (tudo com 35): nova escala, 1 mil = 21, 10 mil = 28, 100 mil = 35;
