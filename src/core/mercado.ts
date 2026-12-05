@@ -241,7 +241,7 @@ export async function maisVendidosDaCategoria(categoriaId: string): Promise<Item
           // v68: o ML muitas vezes devolve o produto sem buy_box_winner (preco vinha vazio no radar).
           // Ai vale o menor preco entre os anuncios do produto.
           if (preco == null) preco = precoDaFaixa(p) ?? (await menorPrecoDoProduto(id));
-          // v69: produto "pai" (com variacoes) nao tem anuncios proprios; o preco esta nos filhos.
+          // v70: produto "pai" (com variacoes) nao tem anuncios proprios; o preco esta nos filhos.
           if (preco == null) {
             for (const filho of filhosDoProduto(p).slice(0, 3)) {
               preco = await precoDoFilho(filho);
@@ -259,7 +259,7 @@ export async function maisVendidosDaCategoria(categoriaId: string): Promise<Item
   });
 }
 
-/** v69: faixa de preco que o ML manda no produto quando nao ha um vencedor unico. Pura. */
+/** v70: faixa de preco que o ML manda no produto quando nao ha um vencedor unico. Pura. */
 export function precoDaFaixa(p: any): number | null {
   const v = p?.buy_box_winner_price_range?.min?.price ?? p?.buy_box_winner_price_range?.min ?? null;
   return typeof v === 'number' && v > 0 ? v : null;
@@ -561,7 +561,7 @@ export function consultaRadar(): unknown {
   };
 }
 
-/** v69: /debug/mercado/preco — por que um mais vendido vem sem preco: resposta crua do produto e dos anuncios dele. */
+/** v70: /debug/mercado/preco — por que um mais vendido vem sem preco: resposta crua do produto e dos anuncios dele. */
 export async function sondarPreco(entrada: string): Promise<unknown> {
   const tentar = async (rota: string, resumo?: (r: any) => unknown) => {
     try {

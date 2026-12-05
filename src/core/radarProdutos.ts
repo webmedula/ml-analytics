@@ -402,7 +402,7 @@ async function fotografarTema(tema: string): Promise<TemaNaFoto> {
   const t: TemaNaFoto = { tema, shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [] };
   const ligadas = fontesLigadas();
   const n = config.radarProdutosPorTermo;
-  // v69: cada chamada tem o proprio erro (antes uma falha escondia qual pedaco quebrou) e as de fora
+  // v70: cada chamada tem o proprio erro (antes uma falha escondia qual pedaco quebrou) e as de fora
   // ganham uma segunda tentativa depois de uma pausa, porque as duas APIs limitam chamadas seguidas.
   const tentar = async (nome: string, f: () => Promise<void>, repetir: boolean) => {
     try {

@@ -12,7 +12,7 @@ export async function mercadoRoutes(app: FastifyInstance): Promise<void> {
     return sondarMercado(q.categoria, q.termo || undefined);
   });
 
-  // v69: por que o preco de um mais vendido vem vazio (?tema=pet ou ?tema=MLB1234).
+  // v70: por que o preco de um mais vendido vem vazio (?tema=pet ou ?tema=MLB1234).
   app.get('/debug/mercado/preco', async (req) => sondarPreco((req.query as { tema?: string } | undefined)?.tema || 'pet'));
 
   app.get('/debug/mercado/radar', async (req) => {
