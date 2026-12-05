@@ -68,7 +68,15 @@ export interface Ideia {
   /** Em quantas fontes apareceu (Shopee, mais vendidos do ML, buscas do ML, AliExpress). */
   fontes: number;
   sinais: string[];
-  shopee: { preco: number | null; vendas: number | null; vendidosNaSemana: number | null; link: string | null; loja: string | null } | null;
+  shopee: {
+    preco: number | null; vendas: number | null; vendidosNaSemana: number | null; link: string | null; loja: string | null;
+    /** v74: nota do produto na Shopee (0 a 5). */
+    nota: number | null;
+    /** v74: preco x vendidos (acumulado). So ordem de grandeza: o preco mudou ao longo do tempo. */
+    faturamentoEstimado: number | null;
+    /** v74: quantos outros anuncios parecidos estao entre os mais vendidos do tema (varias lojas vendendo a mesma coisa). */
+    parecidos: number;
+  } | null;
   ml: { posicao: number; antes: number | null; preco: number | null; link: string | null } | null;
   buscaMl: { termo: string; grupo: Tendencia['grupo'] } | null;
   aliexpress: { preco: number | null; pedidos: number | null; link: string | null; titulo: string } | null;
@@ -197,6 +205,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
   const posAntes = new Map((anterior?.mlMaisVendidos || []).map((m) => [m.id, m.posicao]));
   const haAnterior = !!anterior && (anterior.shopee.length > 0 || anterior.mlMaisVendidos.length > 0);
   const palavrasAli = atual.aliexpress.map((a) => ({ a, p: palavrasDoTitulo(a.titulo) }));
+  const palavrasShopee = atual.shopee.map((x) => ({ s: x, p: palavrasDoTitulo(x.titulo) }));
 
   type Base = { titulo: string; palavras: string[]; shopee: ProdutoShopee | null; ml: ItemMaisVendido | null };
   const bases: Base[] = atual.shopee.map((s) => ({ titulo: s.titulo, palavras: palavrasDoTitulo(s.titulo), shopee: s, ml: null }));
@@ -217,6 +226,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
   const ideias: Ideia[] = [];
   for (const b of bases) {
     const sinais: string[] = [];
+    const sinaisDepois: string[] = [];
     let pontos = 0;
     let fontes = 0;
 
@@ -225,7 +235,17 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
       fontes++;
       const antes = vendasAntes.get(b.shopee.id);
       const naSemana = b.shopee.vendas != null && antes != null && b.shopee.vendas >= antes ? b.shopee.vendas - antes : null;
-      shopee = { preco: b.shopee.preco, vendas: b.shopee.vendas, vendidosNaSemana: naSemana, link: b.shopee.link, loja: b.shopee.loja };
+      const parecidos = palavrasShopee.filter((x) => x.s.id !== b.shopee!.id && semelhanca(b.palavras, x.p) >= 0.6).length;
+      shopee = {
+        preco: b.shopee.preco, vendas: b.shopee.vendas, vendidosNaSemana: naSemana, link: b.shopee.link, loja: b.shopee.loja,
+        nota: b.shopee.nota,
+        faturamentoEstimado: b.shopee.preco != null && b.shopee.vendas != null ? Math.round(b.shopee.preco * b.shopee.vendas) : null,
+        parecidos,
+      };
+      if (parecidos) {
+        pontos += Math.min(12, 4 * parecidos);
+        sinaisDepois.push(`${parecidos} anúncio${parecidos === 1 ? '' : 's'} parecido${parecidos === 1 ? '' : 's'} entre os mais vendidos da Shopee`);
+      }
       if (b.shopee.vendas) {
         // v73: era min(35, 9*log10), que batia no teto com 7,7 mil vendidos e deixava tudo com a mesma nota.
         pontos += pontosPorVendas(b.shopee.vendas);
@@ -282,6 +302,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
     const novo = haAnterior && ((b.shopee ? !vendasAntes.has(b.shopee.id) : true) && (b.ml ? !posAntes.has(b.ml.id) : true));
     if (novo && !sinais.includes('entrou na lista do ML esta semana')) sinais.push('novo no radar');
 
+    sinais.push(...sinaisDepois);
     ideias.push({
       titulo: b.titulo,
       tema: atual.tema,

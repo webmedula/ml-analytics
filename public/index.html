@@ -2045,6 +2045,9 @@ function renderRadar() {
 
   const lista = r.ideias.filter(i => !radarTema || i.tema === radarTema);
   const link = (url, txt) => url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + txt + '</a>' : txt;
+  // v74: as colunas da AliExpress so aparecem com a fonte ligada (ou se a foto ja trouxer dado dela).
+  const comAli = !!(r.fontes && r.fontes.aliexpress) || r.ideias.some(i => i.aliexpress);
+  const fmtMilhar = n => n >= 1e6 ? 'R$ ' + String(Math.round(n / 1e5) / 10).replace('.', ',') + ' mi' : n >= 1e3 ? 'R$ ' + Math.round(n / 1e3) + ' mil' : fmtMoney(n);
   const rows = lista.map(i => {
     const sh = i.shopee, ml = i.ml, ali = i.aliexpress;
     return '<tr>' +
@@ -2053,16 +2056,18 @@ function renderRadar() {
       '<td><div>' + esc(i.titulo) + (i.novoNoRadar ? ' <span class="tag novo">novo</span>' : '') + '</div>' +
         '<div class="muted" style="font-size:12px">' + esc(i.tema) + ' · ' + i.fontes + ' fonte' + (i.fontes === 1 ? '' : 's') + '</div>' +
         i.sinais.map(s => '<div class="op-motivo">' + esc(s) + '</div>').join('') + '</td>' +
-      '<td class="num">' + (sh ? link(sh.link, fmtMoney(sh.preco)) + '<div class="muted" style="font-size:12px">' + fmtN(sh.vendas) + ' vendidos' + (sh.vendidosNaSemana != null ? '<br>+' + fmtN(sh.vendidosNaSemana) + ' na semana' : '') + '</div>' : '—') + '</td>' +
+      '<td class="num">' + (sh ? link(sh.link, fmtMoney(sh.preco)) + '<div class="muted" style="font-size:12px">' + fmtN(sh.vendas) + ' vendidos' + (sh.nota ? ' · ★ ' + String(Math.round(sh.nota * 10) / 10).replace('.', ',') : '') + (sh.vendidosNaSemana != null ? '<br>+' + fmtN(sh.vendidosNaSemana) + ' na semana' : '') + '</div>' : '—') + '</td>' +
       '<td class="num">' + (ml ? link(ml.link, ml.preco != null ? fmtMoney(ml.preco) : (ml.link ? 'ver preço ↗' : '—')) + '<div class="muted" style="font-size:12px">' + ml.posicao + 'º da categoria' + (ml.antes != null && ml.antes !== ml.posicao ? '<br>era ' + ml.antes + 'º' : '') + '</div>' : '—') + '</td>' +
-      '<td class="num">' + (ali ? link(ali.link, fmtMoney(ali.preco)) + '<div class="muted" style="font-size:12px">' + (ali.pedidos != null ? fmtN(ali.pedidos) + ' pedidos' : '') + '</div>' : '—') + '</td>' +
-      '<td class="num">' + (i.vezesOPrecoDaOrigem ? String(i.vezesOPrecoDaOrigem).replace('.', ',') + 'x' : '—') + '</td>' +
+      '<td class="num">' + (sh && sh.faturamentoEstimado != null ? fmtMilhar(sh.faturamentoEstimado) : '—') + '</td>' +
+      '<td class="num">' + (sh ? (sh.parecidos || '—') : '—') + '</td>' +
+      (comAli ?       '<td class="num">' + (ali ? link(ali.link, fmtMoney(ali.preco)) + '<div class="muted" style="font-size:12px">' + (ali.pedidos != null ? fmtN(ali.pedidos) + ' pedidos' : '') + '</div>' : '—') + '</td>' +
+      '<td class="num">' + (i.vezesOPrecoDaOrigem ? String(i.vezesOPrecoDaOrigem).replace('.', ',') + 'x' : '—') + '</td>' : '') +
       '</tr>';
   }).join('');
 
   h += rows
-    ? '<div class="table-scroll"><table><thead><tr><th>Pontos</th><th></th><th>Produto e sinais</th><th class="num">Shopee</th><th class="num">Mercado Livre</th><th class="num">AliExpress (origem)</th><th class="num" title="Preço de venda no Brasil dividido pelo preço na AliExpress">Venda ÷ origem</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      '<div class="muted" style="margin-top:8px">O Mercado Livre não informa o preço dos concorrentes para o nosso aplicativo; use "ver preço" para abrir a página do produto. O preço da AliExpress é o de varejo para o Brasil, só uma referência: o custo de importação em volume costuma ser bem menor. A ligação entre as fontes é feita pelo título, então confira o produto no link antes de decidir.</div>'
+    ? '<div class="table-scroll"><table><thead><tr><th>Pontos</th><th></th><th>Produto e sinais</th><th class="num">Shopee</th><th class="num">Mercado Livre</th><th class="num" title="Preço de hoje vezes o total vendido. Só ordem de grandeza.">Faturou na Shopee (estimado)</th><th class="num" title="Outros anúncios parecidos entre os mais vendidos do tema na Shopee">Parecidos</th>' + (comAli ? '<th class="num">AliExpress (origem)</th><th class="num" title="Preço de venda no Brasil dividido pelo preço na AliExpress">Venda ÷ origem</th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '<div class="muted" style="margin-top:8px">O Mercado Livre não informa o preço dos concorrentes para o nosso aplicativo; use "ver preço" para abrir a página do produto. ' + (comAli ? 'O preço da AliExpress é o de varejo para o Brasil, só uma referência: o custo de importação em volume costuma ser bem menor. ' : '') + '"Faturou na Shopee" é o preço de hoje vezes o total vendido desde que o anúncio existe, só para ordem de grandeza. A ligação entre as fontes é feita pelo título, então confira o produto no link antes de decidir.</div>'
     : '<div class="muted">Nenhuma ideia neste filtro.</div>';
   document.getElementById('radarBody').innerHTML = h;
 }
