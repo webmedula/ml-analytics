@@ -1,0 +1,51 @@
+import { FastifyInstance } from 'fastify';
+import { anunciosParaVitrine, descricaoDoAnuncio } from '../core/vitrineB2b';
+
+/**
+ * v68: conteudo dos anuncios para o portal de atacado (mcs-b2b). Somente leitura no ML.
+ * - GET /api/vitrine-b2b/anuncios[?fresco=1]: uma entrada por SKU com fotos e arvore de categoria.
+ * - GET /api/vitrine-b2b/descricao/:itemId: descricao em texto puro do anuncio.
+ * - /debug/vitrine-b2b?key=: resumo (totais e 5 exemplos) para conferir no navegador.
+ */
+export async function vitrineB2bRoutes(app: FastifyInstance): Promise<void> {
+  app.get('/api/vitrine-b2b/anuncios', async (req, reply) => {
+    try {
+      return await anunciosParaVitrine((req.query as { fresco?: string })?.fresco === '1');
+    } catch (err: any) {
+      reply.code(502);
+      return { mensagem: err?.message || 'Erro ao ler os anuncios no Mercado Livre' };
+    }
+  });
+
+  app.get('/api/vitrine-b2b/descricao/:itemId', async (req, reply) => {
+    const { itemId } = req.params as { itemId: string };
+    if (!/^[A-Z]{3}\d+$/.test(itemId)) {
+      reply.code(400);
+      return { mensagem: 'Id de anuncio invalido' };
+    }
+    try {
+      return { itemId, descricao: await descricaoDoAnuncio(itemId) };
+    } catch (err: any) {
+      if (err?.status === 404) return { itemId, descricao: null };
+      reply.code(502);
+      return { mensagem: err?.message || 'Erro ao ler a descricao no Mercado Livre' };
+    }
+  });
+
+  app.get('/debug/vitrine-b2b', async (_req, reply) => {
+    try {
+      const r = await anunciosParaVitrine();
+      return {
+        geradoEm: r.geradoEm,
+        anuncios: r.anuncios,
+        skus: r.itens.length,
+        anunciosSemSku: r.semSku,
+        skusSemFoto: r.itens.filter((i) => !i.fotos.length).length,
+        exemplos: r.itens.slice(0, 5),
+      };
+    } catch (err: any) {
+      reply.code(502);
+      return { mensagem: err?.message || 'Erro ao ler os anuncios no Mercado Livre' };
+    }
+  });
+}
