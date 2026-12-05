@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
+import { fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
 
 describe('textos do video', () => {
   it('corta sem partir palavra', () => {
@@ -57,7 +57,7 @@ describe('beneficios sugeridos', () => {
       { id: 'IS_WATERPROOF', name: 'É à prova d\'água', value_name: 'Sim' },
       { id: 'WITH_X', name: 'Com X', value_name: 'Não' },
     ]);
-    expect(b).toEqual(['Bateria recarregável via USB', 'Material: Alumínio', 'É à prova d\'água']);
+    expect(b).toEqual(['Bateria recarregável via USB', 'Material: Alumínio', 'À prova d\'água']);
   });
 
   it('tira o numero da lista, mas nao o numero do beneficio', () => {
@@ -73,7 +73,7 @@ describe('roteiro', () => {
   it('abertura + um por beneficio + final, dentro do que o ML aceita (10 a 60 s)', () => {
     const c = montarRoteiro({ titulo: 'Lanterna', beneficios: ['a b c d e f', 'g h i j k l', 'm n o p q r', 's t u v x z', 'sobra'] }, 3);
     expect(c.map((x) => x.tipo)).toEqual(['abertura', 'beneficio', 'beneficio', 'beneficio', 'beneficio', 'final']);
-    expect(c.map((x) => x.foto)).toEqual([0, 1, 2, 0, 1, undefined]);
+    expect(c.map((x) => x.foto)).toEqual([0, 1, 2, 0, 1, 0]);
     expect(duracaoTotal(c)).toBeGreaterThanOrEqual(12);
     expect(duracaoTotal(c)).toBeLessThanOrEqual(20);
   });
@@ -95,9 +95,25 @@ describe('roteiro', () => {
       fotos: ['/tmp/a.jpg', '/tmp/b.jpg'], logo: '/tmp/logo.png', fonteTitulo: '/tmp/t.ttf', fonteTexto: '/tmp/x.ttf',
       texto: (t) => { textos.push(t); return `/tmp/t${textos.length}.txt`; },
     });
-    expect(entradasDeFoto.map((e) => e.arquivo)).toEqual(['/tmp/a.jpg', '/tmp/b.jpg', '/tmp/a.jpg']);
+    expect(entradasDeFoto.map((e) => e.arquivo)).toEqual(['/tmp/a.jpg', '/tmp/b.jpg', '/tmp/a.jpg', '/tmp/a.jpg']); // o final usa a foto 1
     expect(filtro.endsWith('[v]')).toBe(true);
     expect(textos).toContain('Bateria recarregável');
     expect(filtro).not.toContain('Bateria'); // o texto vai por arquivo, nunca dentro do filtro
+  });
+});
+
+describe('v77: frases e titulo', () => {
+  it('diz o atributo como gente fala', () => {
+    expect(fraseDoAtributo('Inclui controlador de cor', 'Sim')).toBe('Já vem com controlador de cor');
+    expect(fraseDoAtributo('É dimerizável', 'Sim')).toBe('Dimerizável');
+    expect(fraseDoAtributo('Quantidade de LEDs por metro', '60')).toBe('60 LEDs por metro');
+    expect(fraseDoAtributo('Material', 'Alumínio')).toBe('Material: Alumínio');
+    expect(fraseDoAtributo('Inclui fonte', 'Não')).toBeNull();
+  });
+
+  it('titulo curto nao termina em voltagem, conector nem preposicao', () => {
+    expect(tituloCurto('Fita Led 5m Ultra Rgb + Fonte + Controle 127 220v Bivolt', 56)).toBe('Fita Led 5m Ultra Rgb + Fonte + Controle');
+    expect(tituloCurto('Lanterna Tática Recarregável Led Super Potente Com Zoom', 40)).toBe('Lanterna Tática Recarregável Led Super');
+    expect(tituloCurto('Lanterna', 40)).toBe('Lanterna');
   });
 });

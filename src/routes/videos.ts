@@ -35,13 +35,13 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/videos/:itemId/gerar', async (req, reply) => {
     const { itemId } = req.params as { itemId: string };
-    const b = (req.body || {}) as { titulo?: string; beneficios?: string[]; comPreco?: boolean };
+    const b = (req.body || {}) as { titulo?: string; beneficios?: string[]; comPreco?: boolean; fotos?: string[] };
     if (!getMlAuthStatus().authenticated) {
       reply.code(409);
       return { mensagem: 'Mercado Livre nao autorizado.' };
     }
     try {
-      return pedirVideo(itemId, { titulo: String(b.titulo || ''), beneficios: Array.isArray(b.beneficios) ? b.beneficios.map(String) : [], comPreco: !!b.comPreco });
+      return pedirVideo(itemId, { titulo: String(b.titulo || ''), beneficios: Array.isArray(b.beneficios) ? b.beneficios.map(String) : [], comPreco: !!b.comPreco, fotos: Array.isArray(b.fotos) ? b.fotos.map(String) : undefined });
     } catch (err: any) {
       reply.code(400);
       return { mensagem: err?.message || 'Pedido invalido' };

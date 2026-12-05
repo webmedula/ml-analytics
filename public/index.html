@@ -107,7 +107,11 @@
 .vid-editor .campos { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 8px; }
 .vid-editor input.txt { padding: 8px 10px; border-radius: var(--mcs-raio-p); background: #fff; color: var(--text); border: 1px solid var(--mcs-campo); font-family: inherit; font-size: 13px; width: 100%; }
 .vid-fotos { display: flex; gap: 6px; flex-wrap: wrap; }
-.vid-fotos img { width: 56px; height: 56px; object-fit: contain; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
+.vid-foto { position: relative; cursor: pointer; opacity: .4; line-height: 0; }
+.vid-foto.on { opacity: 1; }
+.vid-foto img { width: 72px; height: 72px; object-fit: contain; background: #fff; border: 2px solid var(--border); border-radius: 8px; }
+.vid-foto.on img { border-color: var(--mcs-laranja); }
+.vid-foto b { position: absolute; top: -6px; left: -6px; background: var(--mcs-laranja); color: #fff; font-size: 11px; line-height: 18px; width: 18px; text-align: center; border-radius: 50%; }
 .vid-player { width: 270px; aspect-ratio: 9/16; background: #111; border-radius: 12px; }
 .vid-aviso { color: var(--mcs-aviso); font-size: 12px; }
 .tag.vid-gerando { background: var(--mcs-info-claro); color: var(--mcs-info); }
@@ -1803,6 +1807,7 @@ let vidAberto = null;          // itemId com o editor/player aberto
 let vidFicha = {};             // itemId -> ficha do ML
 let vidBlob = {};              // itemId -> { url, geradoEm }
 let vidRefazer = {};           // itemId -> editor aberto para refazer
+let vidFotos = {};             // v77: itemId -> endereços das fotos escolhidas, na ordem do clique
 let vidTimer = null;
 const VID_SITUACAO = { gerando: 'Gerando…', pronto: 'Para revisar', aprovado: 'Aprovado', publicado: 'Publicado', erro: 'Deu erro' };
 const VID_PROIBIDO = /r\$|\bpre[cç]o|promo|descont|cupo|frete|gr[aá]tis|oferta|parcel|juros|\bpix\b|whats|telefone|instagram|@|https?:|www\.|\.com|o melhor|melhor do|o [uú]nico|\d+\s*%/i;
@@ -1868,11 +1873,14 @@ function editorDoVideo(a, refazendo) {
   const f = vidFicha[a.itemId];
   if (!f) return '<div class="muted">Lendo o anúncio no Mercado Livre…</div>';
   if (f.erro) return '<div class="insight bad">Não consegui ler o anúncio: ' + esc(f.erro) + '</div>';
-  const base = refazendo && a.video ? a.video : { titulo: f.titulo, beneficios: f.beneficiosSugeridos || [], comPreco: false };
+  const base = refazendo && a.video ? a.video : { titulo: f.tituloSugerido || f.titulo, beneficios: f.beneficiosSugeridos || [], comPreco: false };
+  if (!vidFotos[a.itemId]) vidFotos[a.itemId] = (refazendo && a.video && a.video.fotos && a.video.fotos.length ? a.video.fotos.filter(u => (f.fotos || []).includes(u)) : (f.fotos || []).slice(0, 5));
+  const esc_ = vidFotos[a.itemId];
   const bens = [0, 1, 2, 3].map(i => '<input class="txt vid-ben" maxlength="60" placeholder="Benefício ' + (i + 1) + ' (opcional)" value="' + esc(base.beneficios[i] || '') + '" oninput="vidConferir()">').join('');
   return '<div class="vid-editor"><div class="campos">' +
-    '<div class="vid-fotos">' + (f.fotos || []).slice(0, 5).map(u => '<img src="' + esc(u) + '" loading="lazy">').join('') + '</div>' +
-    '<div class="muted">' + (f.fotos || []).length + ' foto(s) no anúncio; o vídeo usa até 5. Título (as primeiras palavras aparecem na abertura):</div>' +
+    '<div class="muted">Fotos do vídeo: clique para tirar ou pôr. O número é a ordem; a 1 abre e fecha o vídeo, as outras acompanham os benefícios. Até 5.</div>' +
+    '<div class="vid-fotos">' + (f.fotos || []).map((u, i) => { const n = esc_.indexOf(u); return '<span class="vid-foto' + (n >= 0 ? ' on' : '') + '" onclick="vidAlternarFoto(\'' + a.itemId + '\',' + i + ')"><img src="' + esc(u) + '" loading="lazy">' + (n >= 0 ? '<b>' + (n + 1) + '</b>' : '') + '</span>'; }).join('') + '</div>' +
+    '<div class="muted">Título (curto; aparece na abertura e no final):</div>' +
     '<input class="txt" id="vidTitulo" maxlength="80" value="' + esc(base.titulo || '') + '" oninput="vidConferir()">' +
     '<div class="muted">Benefícios, um por cena. Curtos (até uns 45 caracteres). Os sugeridos vêm da descrição e da ficha técnica:</div>' + bens +
     '<label class="muted"><input type="checkbox" id="vidPreco"' + (base.comPreco ? ' checked' : '') + ' onchange="vidConferir()"> Mostrar o preço no final (só para Shopee e redes; o ML recusa)</label>' +
@@ -1927,11 +1935,25 @@ async function gerarVideo(itemId) {
   if (!titulo) { alertaVid('Falta o título.'); return; }
   const beneficios = [...document.querySelectorAll('.vid-ben')].map(i => i.value.trim()).filter(Boolean);
   try {
-    await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/gerar', { titulo, beneficios, comPreco: document.getElementById('vidPreco').checked });
+    await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/gerar', { titulo, beneficios, comPreco: document.getElementById('vidPreco').checked, fotos: vidFotos[itemId] || [] });
+    delete vidFotos[itemId];
     delete vidRefazer[itemId];
     if (vidBlob[itemId]) { URL.revokeObjectURL(vidBlob[itemId].url); delete vidBlob[itemId]; }
     carregarVideos();
   } catch (e) { alertaVid(e.message); }
+}
+/** v77: põe ou tira a foto do vídeo sem perder o que já foi digitado. */
+function vidAlternarFoto(itemId, i) {
+  const f = vidFicha[itemId]; if (!f) return;
+  const u = f.fotos[i]; const l = vidFotos[itemId] || (vidFotos[itemId] = []);
+  const n = l.indexOf(u);
+  if (n >= 0) { if (l.length > 1) l.splice(n, 1); } else if (l.length < 5) l.push(u);
+  document.querySelectorAll('.vid-foto').forEach((el, k) => {
+    const pos = l.indexOf(f.fotos[k]);
+    el.classList.toggle('on', pos >= 0);
+    const b = el.querySelector('b'); if (b) b.remove();
+    if (pos >= 0) { const nb = document.createElement('b'); nb.textContent = pos + 1; el.appendChild(nb); }
+  });
 }
 function alertaVid(m) { const av = document.getElementById('vidAviso'); if (av) av.textContent = m; }
 
