@@ -1,5 +1,9 @@
 # tiny-analytics
 
+> **v68 (2026-12-05):** preço do Mercado Livre no Radar de produtos e no radar de mercado. O ML devolve muitos produtos de
+> catálogo sem `buy_box_winner`, e o preço ficava vazio ("—"). Agora, sem ele, vale o menor preço entre os anúncios do produto
+> (`/products/{id}/items`). Vale a partir da próxima busca.
+>
 > **v67 (2026-12-05):** aba **Radar de produtos** — ideias de produto novo para vender. Toda segunda de manhã guarda, para cada tema
 > (pet, casa, cozinha…; editável na aba), os mais vendidos da Shopee, os mais pedidos da AliExpress (preço na origem) e os mais
 > vendidos + buscas em alta da categoria do ML, e cruza pelo título: quanto mais fontes apontam o mesmo produto, mais pontos. Com a
