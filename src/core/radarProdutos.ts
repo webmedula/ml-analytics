@@ -77,7 +77,7 @@ export interface Ideia {
     /** v74: quantos outros anuncios parecidos estao entre os mais vendidos do tema (varias lojas vendendo a mesma coisa). */
     parecidos: number;
   } | null;
-  ml: { posicao: number; antes: number | null; preco: number | null; link: string | null } | null;
+  ml: { posicao: number; antes: number | null; preco: number | null; link: string | null; categoria: string | null } | null;
   buscaMl: { termo: string; grupo: Tendencia['grupo'] } | null;
   aliexpress: { preco: number | null; pedidos: number | null; link: string | null; titulo: string } | null;
   /** Preco de venda no Brasil (Shopee, senao ML) dividido pelo preco na AliExpress. */
@@ -261,9 +261,9 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
     if (b.ml) {
       fontes++;
       const antes = posAntes.get(b.ml.id) ?? null;
-      ml = { posicao: b.ml.posicao, antes, preco: b.ml.preco, link: b.ml.link };
+      ml = { posicao: b.ml.posicao, antes, preco: b.ml.preco, link: b.ml.link, categoria: atual.categoriaMl?.nome ?? null };
       pontos += Math.max(5, 25 - b.ml.posicao);
-      sinais.push(`${b.ml.posicao}º mais vendido do ML na categoria`);
+      sinais.push(`${b.ml.posicao}º mais vendido do ML ${atual.categoriaMl?.nome ? `em ${atual.categoriaMl.nome}` : 'na categoria'}`);
       if (haAnterior && anterior!.mlMaisVendidos.length) {
         if (antes == null) {
           pontos += 10;
@@ -440,11 +440,44 @@ export function ordemDeTentativa<T extends { id: string }>(previstas: T[], acima
   return out.slice(0, max);
 }
 
-async function categoriasParaTentar(tema: string): Promise<Array<{ id: string; nome: string }>> {
-  const previstas = await categoriasPorTexto(tema);
+/**
+ * v74: a categoria do ML saia so do TEXTO do tema, e o ML erra feio com temas vagos ("academia em casa" virava
+ * livros). Agora os mais vendidos da Shopee do tema votam: o ML preve a categoria de cada titulo e ganha a mais
+ * votada. O texto do tema fica como reserva (e e o unico caminho quando a Shopee falha). Subimos no maximo 2
+ * niveis acima de cada categoria, para nao cair numa categoria larga demais.
+ */
+async function categoriasParaTentar(tema: string, titulosShopee: string[]): Promise<Array<{ id: string; nome: string }>> {
+  const votos: Array<{ id: string; nome: string }> = [];
+  for (const titulo of titulosShopee.slice(0, 6)) {
+    try {
+      const c = (await categoriasPorTexto(titulo.slice(0, 80)))[0];
+      if (c) votos.push(c);
+    } catch {
+      /* um titulo sem previsao nao atrapalha */
+    }
+  }
+  const doTema = await categoriasPorTexto(tema).catch((err) => {
+    if (!votos.length) throw err;
+    return [];
+  });
+  const previstas = ordenarPorVotos(votos, doTema);
   const acima = [];
-  for (const p of previstas) acima.push(await categoriasAcima(p.id));
+  for (const p of previstas) acima.push((await categoriasAcima(p.id)).slice(0, 2));
   return ordemDeTentativa(previstas, acima);
+}
+
+/** Categorias mais votadas primeiro (empate: a que apareceu antes); depois as de reserva, sem repetir. Pura. */
+export function ordenarPorVotos<T extends { id: string }>(votos: T[], reserva: T[], max = 3): T[] {
+  const conta = new Map<string, { c: T; n: number; ordem: number }>();
+  votos.forEach((c, i) => {
+    const x = conta.get(c.id);
+    if (x) x.n++;
+    else conta.set(c.id, { c, n: 1, ordem: i });
+  });
+  const votadas = [...conta.values()].sort((a, b) => b.n - a.n || a.ordem - b.ordem).map((x) => x.c);
+  const out = [...votadas];
+  for (const r of reserva) if (!conta.has(r.id)) out.push(r);
+  return out.slice(0, max);
 }
 
 /** Primeira candidata em que `f` responde com lista nao vazia. Se nenhuma, devolve o erro da primeira. */
@@ -484,7 +517,7 @@ async function fotografarTema(tema: string): Promise<TemaNaFoto> {
     // v71: o ML nao tem lista de mais vendidos/buscas para toda categoria ("Dimension CATEGORY ... not found").
     // Tenta as categorias que ele preve para o tema e, para cada uma, as que ficam acima dela.
     let candidatas: Array<{ id: string; nome: string }> = [];
-    await tentar('Mercado Livre (categoria do tema)', async () => void (candidatas = await categoriasParaTentar(tema)), false);
+    await tentar('Mercado Livre (categoria do tema)', async () => void (candidatas = await categoriasParaTentar(tema, t.shopee.map((x) => x.titulo))), false);
     if (candidatas.length) {
       await tentar('Mercado Livre (mais vendidos)', async () => {
         const r = await primeiraQueResponde(candidatas, (c) => maisVendidosDaCategoria(c.id));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assinaturaAliexpress, assinaturaShopee, buscaCasaComTitulo, ideiasDaFoto, ideiasDoTema, lerAliexpress, lerShopee, limparTemas,
-  pontosPorVendas, fotoParaComparar, umaPorDia, ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
+  ordenarPorVotos, pontosPorVendas, fotoParaComparar, umaPorDia, ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
 } from './radarProdutos';
 
 const tema = (p: Partial<TemaNaFoto>): TemaNaFoto => ({ tema: 'pet', shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [], ...p });
@@ -121,6 +121,12 @@ describe('radar de produtos', () => {
     expect(proc.shopee).toMatchObject({ parecidos: 1, faturamentoEstimado: 1_200_000, nota: 4.8 });
     expect(proc.sinais.join(' ')).toContain('1 anúncio parecido');
     expect(ideias.find((i) => i.titulo.startsWith('Garrafa'))!.shopee!.parecidos).toBe(0);
+  });
+
+  it('a categoria mais votada pelos títulos da Shopee vem antes da do texto do tema', () => {
+    const c = (id: string) => ({ id });
+    expect(ordenarPorVotos([c('HALTER'), c('ELASTICO'), c('HALTER')], [c('LIVROS'), c('HALTER')]).map((x) => x.id)).toEqual(['HALTER', 'ELASTICO', 'LIVROS']);
+    expect(ordenarPorVotos([], [c('LIVROS')]).map((x) => x.id)).toEqual(['LIVROS']); // Shopee falhou: vale o texto do tema
   });
 
   it('limpa a lista de temas', () => {

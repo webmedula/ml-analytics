@@ -2057,7 +2057,7 @@ function renderRadar() {
         '<div class="muted" style="font-size:12px">' + esc(i.tema) + ' · ' + i.fontes + ' fonte' + (i.fontes === 1 ? '' : 's') + '</div>' +
         i.sinais.map(s => '<div class="op-motivo">' + esc(s) + '</div>').join('') + '</td>' +
       '<td class="num">' + (sh ? link(sh.link, fmtMoney(sh.preco)) + '<div class="muted" style="font-size:12px">' + fmtN(sh.vendas) + ' vendidos' + (sh.nota ? ' · ★ ' + String(Math.round(sh.nota * 10) / 10).replace('.', ',') : '') + (sh.vendidosNaSemana != null ? '<br>+' + fmtN(sh.vendidosNaSemana) + ' na semana' : '') + '</div>' : '—') + '</td>' +
-      '<td class="num">' + (ml ? link(ml.link, ml.preco != null ? fmtMoney(ml.preco) : (ml.link ? 'ver preço ↗' : '—')) + '<div class="muted" style="font-size:12px">' + ml.posicao + 'º da categoria' + (ml.antes != null && ml.antes !== ml.posicao ? '<br>era ' + ml.antes + 'º' : '') + '</div>' : '—') + '</td>' +
+      '<td class="num">' + (ml ? link(ml.link, ml.preco != null ? fmtMoney(ml.preco) : (ml.link ? 'ver preço ↗' : '—')) + '<div class="muted" style="font-size:12px">' + ml.posicao + 'º ' + (ml.categoria ? 'em ' + esc(ml.categoria) : 'da categoria') + (ml.antes != null && ml.antes !== ml.posicao ? '<br>era ' + ml.antes + 'º' : '') + '</div>' : '—') + '</td>' +
       '<td class="num">' + (sh && sh.faturamentoEstimado != null ? fmtMilhar(sh.faturamentoEstimado) : '—') + '</td>' +
       '<td class="num">' + (sh ? (sh.parecidos || '—') : '—') + '</td>' +
       (comAli ?       '<td class="num">' + (ali ? link(ali.link, fmtMoney(ali.preco)) + '<div class="muted" style="font-size:12px">' + (ali.pedidos != null ? fmtN(ali.pedidos) + ' pedidos' : '') + '</div>' : '—') + '</td>' +
