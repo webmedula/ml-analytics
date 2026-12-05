@@ -36,6 +36,8 @@ export const LARGURA = 1080;
 export const ALTURA = 1920;
 export const FPS = 30;
 const TRANSICAO = 0.45;
+/** Caminho do ffmpeg; FFMPEG_PATH troca o binario (teste com outra versao). */
+const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const LARANJA = '0xff5a1f';
 
 // ------------------------------------------------------------------ textos (puros)
@@ -437,8 +439,6 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
     const cenas = montarRoteiro(pedido, fotos.length);
     const { filtro, entradasDeFoto } = montarFiltro(cenas, arquivos);
     const total = duracaoTotal(cenas);
-    const roteiro = path.join(tmp, 'filtro.txt');
-    fs.writeFileSync(roteiro, filtro, 'utf-8');
     const final = cenas.find((c) => c.tipo === 'final');
     const args = ['-hide_banner', '-y'];
     for (const e of entradasDeFoto) args.push('-loop', '1', '-framerate', String(FPS), '-t', String(e.duracao), '-i', e.arquivo);
@@ -446,10 +446,12 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
     args.push('-f', 'lavfi', '-i', `color=c=${LARANJA}:s=${LARGURA}x${ALTURA}:r=${FPS}:d=${final?.duracao ?? 3}`);
     args.push('-f', 'lavfi', '-t', String(total), '-i', 'anullsrc=r=44100:cl=stereo');
     const idxAudio = entradasDeFoto.length + 2;
-    args.push('-filter_complex_script', roteiro, '-map', '[v]', '-map', `${idxAudio}:a`,
+    // v76: o filtro vai direto no argumento. `-filter_complex_script` saiu do ffmpeg 8 (o do Alpine em
+    // producao), e `-/filter_complex` nao existe no 6; o argumento direto funciona em todos.
+    args.push('-filter_complex', filtro, '-map', '[v]', '-map', `${idxAudio}:a`,
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', String(FPS),
       '-c:a', 'aac', '-b:a', '64k', '-t', String(total), '-movflags', '+faststart', saida);
-    const r = await rodar('ffmpeg', args, 4 * 60 * 1000);
+    const r = await rodar(FFMPEG, args, 4 * 60 * 1000);
     if (r.codigo !== 0) {
       logger.warn(`[videos] ffmpeg falhou: ${r.saida.slice(-1500)}`);
       throw new Error('O gerador de video falhou: ' + (r.saida.trim().split('\n').slice(-2).join(' ') || `codigo ${r.codigo}`));
@@ -557,7 +559,7 @@ let ffmpegDisponivel = false;
 /** Confere uma vez, na subida, se o ffmpeg existe na imagem. */
 export async function conferirFfmpeg(): Promise<boolean> {
   try {
-    const r = await rodar('ffmpeg', ['-hide_banner', '-version'], 10000);
+    const r = await rodar(FFMPEG, ['-hide_banner', '-version'], 10000);
     ffmpegDisponivel = r.codigo === 0;
   } catch {
     ffmpegDisponivel = false;
