@@ -396,36 +396,38 @@ export async function aliexpressCru(tema: string, limite: number): Promise<any> 
 }
 
 const msg = (err: any) => err?.message || String(err);
+const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 async function fotografarTema(tema: string): Promise<TemaNaFoto> {
   const t: TemaNaFoto = { tema, shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [] };
   const ligadas = fontesLigadas();
   const n = config.radarProdutosPorTermo;
-  if (ligadas.shopee) {
+  // v69: cada chamada tem o proprio erro (antes uma falha escondia qual pedaco quebrou) e as de fora
+  // ganham uma segunda tentativa depois de uma pausa, porque as duas APIs limitam chamadas seguidas.
+  const tentar = async (nome: string, f: () => Promise<void>, repetir: boolean) => {
     try {
-      t.shopee = lerShopee(await shopeeCru(tema, n));
+      await f();
     } catch (err) {
-      t.erros.push(`Shopee: ${msg(err)}`);
-    }
-  }
-  if (ligadas.aliexpress) {
-    try {
-      t.aliexpress = lerAliexpress(await aliexpressCru(tema, n));
-    } catch (err) {
-      t.erros.push(`AliExpress: ${msg(err)}`);
-    }
-  }
-  if (ligadas.mercadoLivre) {
-    try {
-      t.categoriaMl = (await categoriasPorTexto(tema))[0] ?? null;
-      if (t.categoriaMl) {
-        t.mlMaisVendidos = await maisVendidosDaCategoria(t.categoriaMl.id);
-        t.mlBuscas = await tendencias(t.categoriaMl.id);
+      if (!repetir) return void t.erros.push(`${nome}: ${msg(err)}`);
+      await esperar(3000);
+      try {
+        await f();
+      } catch (err2) {
+        t.erros.push(`${nome}: ${msg(err2)}`);
       }
-    } catch (err) {
-      t.erros.push(`Mercado Livre: ${msg(err)}`);
+    }
+  };
+  if (ligadas.shopee) await tentar('Shopee', async () => void (t.shopee = lerShopee(await shopeeCru(tema, n))), true);
+  if (ligadas.aliexpress) await tentar('AliExpress', async () => void (t.aliexpress = lerAliexpress(await aliexpressCru(tema, n))), true);
+  if (ligadas.mercadoLivre) {
+    await tentar('Mercado Livre (categoria do tema)', async () => void (t.categoriaMl = (await categoriasPorTexto(tema))[0] ?? null), false);
+    if (t.categoriaMl) {
+      const id = t.categoriaMl.id;
+      await tentar('Mercado Livre (mais vendidos)', async () => void (t.mlMaisVendidos = await maisVendidosDaCategoria(id)), false);
+      await tentar('Mercado Livre (buscas em alta)', async () => void (t.mlBuscas = await tendencias(id)), false);
     }
   }
+  await esperar(700);
   return t;
 }
 
