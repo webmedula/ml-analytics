@@ -1,5 +1,15 @@
 # tiny-analytics
 
+> **v67 (2026-12-05):** aba **Radar de produtos** — ideias de produto novo para vender. Toda segunda de manhã guarda, para cada tema
+> (pet, casa, cozinha…; editável na aba), os mais vendidos da Shopee, os mais pedidos da AliExpress (preço na origem) e os mais
+> vendidos + buscas em alta da categoria do ML, e cruza pelo título: quanto mais fontes apontam o mesmo produto, mais pontos. Com a
+> foto anterior mostra "vendidos na semana" (Shopee) e quem entrou/subiu no ML. Só APIs oficiais, somente leitura; fonte sem
+> credencial fica desligada. Variáveis: `SHOPEE_AFILIADO_APP_ID`, `SHOPEE_AFILIADO_SECRET` (Shopee Afiliados > Open API),
+> `ALIEXPRESS_APP_KEY`, `ALIEXPRESS_APP_SECRET`, `ALIEXPRESS_TRACKING_ID` (AliExpress Open Platform, app de afiliado); opcionais
+> `RADAR_PRODUTOS_POR_TERMO=20`, `RADAR_PRODUTOS_FOTOS_RETENCAO=12`. Rotas: `GET /api/radar-produtos`, `POST /api/radar-produtos/foto`,
+> `PUT /api/radar-produtos/temas`, `/debug/radar-produtos?key=&tema=pet` (resposta crua da Shopee e da AliExpress — formato ainda
+> não conferido com credenciais reais). Ferramenta do Gerente: `radar_produtos`. Dados em `data/radar-produtos.json`.
+>
 > **v64 (2026-12-04):** conexão com o Tiny não cai mais sozinha. O refresh token do Tiny vale ~1 dia e os custos são lidos
 > uma vez por dia, então ele expirava entre uma leitura e outra ("Tiny recusou o token (400): Token is not active"). Agora o token
 > é renovado a cada 3h (como no tiny-pedidos-nf); se o login morrer mesmo assim, é apagado e o painel mostra "Tiny desconectado ·

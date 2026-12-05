@@ -32,7 +32,7 @@ const backupKeyEnv = envDeUmDestes(['BACKUP_API_KEY', 'BACKUP_PANEL_API_KEY', 'P
 
 export const config = {
   /** Versao — atualize a cada release. Exibida no cabecalho e em /health, sempre vinda do SERVIDOR. */
-  appVersion: 'analytics v66 (2026-12-04)',
+  appVersion: 'analytics v67 (2026-12-05)',
 
   port: Number(process.env.PORT || 3010),
   serviceApiKey: process.env.SERVICE_API_KEY || '',
@@ -65,6 +65,18 @@ export const config = {
   mercadoMaxCategorias: inteiroPositivo(process.env.MERCADO_MAX_CATEGORIAS, 8),
   /** v57: quantas fotos semanais guardar (26 = ~6 meses). */
   mercadoFotosRetencao: inteiroPositivo(process.env.MERCADO_FOTOS_RETENCAO, 26),
+  /**
+   * v67: radar de produtos viralizados (Shopee + AliExpress + buscas do ML). Credenciais das APIs
+   * OFICIAIS de afiliados; sem elas a fonte fica desligada e o radar avisa.
+   */
+  shopeeAfiliadoAppId: envDeUmDestes(['SHOPEE_AFILIADO_APP_ID', 'SHOPEE_APP_ID']).valor,
+  shopeeAfiliadoSecret: envDeUmDestes(['SHOPEE_AFILIADO_SECRET', 'SHOPEE_SECRET']).valor,
+  aliexpressAppKey: envDeUmDestes(['ALIEXPRESS_APP_KEY']).valor,
+  aliexpressAppSecret: envDeUmDestes(['ALIEXPRESS_APP_SECRET']).valor,
+  aliexpressTrackingId: envDeUmDestes(['ALIEXPRESS_TRACKING_ID']).valor,
+  /** Quantos produtos pedir por termo em cada fonte. */
+  radarProdutosPorTermo: inteiroPositivo(process.env.RADAR_PRODUTOS_POR_TERMO, 20),
+  radarProdutosFotosRetencao: inteiroPositivo(process.env.RADAR_PRODUTOS_FOTOS_RETENCAO, 12),
   /** v46: antecedencia do "termina em breve", em dias. */
   promocoesAvisoDias: inteiroPositivo(process.env.PROMOCOES_AVISO_DIAS, 3),
   /** v46: quanto tempo um anuncio fica em "ficou sem promocao". */
@@ -196,4 +208,6 @@ export const config = {
   comprasCachePath: path.join(dataDir, 'compras.json'),
   /** v57: fotos semanais do mercado (mais vendidos + tendencias das categorias da MCS). */
   mercadoFotosPath: path.join(dataDir, 'mercado-fotos.json'),
+  /** v67: fotos semanais do radar de produtos e os termos escolhidos no painel. */
+  radarProdutosPath: path.join(dataDir, 'radar-produtos.json'),
 };
