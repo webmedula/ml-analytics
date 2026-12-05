@@ -4,6 +4,7 @@ import path from 'node:path';
 import { config } from '../config';
 import { logger } from '../logger';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
+import { consultaDoProduto, pontosPorVisualizacoes, procurarNoYoutube, ProcuraNoYoutube, youtubeCru, lerYoutube, youtubeLigado } from './radarYoutube';
 import { agoraEmBrasilia, categoriasAcima, categoriasPorTexto, deveTirarFoto, ItemMaisVendido, maisVendidosDaCategoria, Tendencia, tendencias } from './mercado';
 
 /**
@@ -53,6 +54,8 @@ export interface TemaNaFoto {
   categoriaMl: { id: string; nome: string } | null;
   mlMaisVendidos: ItemMaisVendido[];
   mlBuscas: Tendencia[];
+  /** v75: procura no YouTube dos produtos mais vendidos do tema (fotos antigas nao tem). */
+  youtube?: ProcuraNoYoutube[];
   erros: string[];
 }
 
@@ -80,6 +83,8 @@ export interface Ideia {
   ml: { posicao: number; antes: number | null; preco: number | null; link: string | null; categoria: string | null } | null;
   buscaMl: { termo: string; grupo: Tendencia['grupo'] } | null;
   aliexpress: { preco: number | null; pedidos: number | null; link: string | null; titulo: string } | null;
+  /** v75: videos dos ultimos 30 dias no YouTube Brasil sobre o produto (so os mais vendidos de cada tema sao consultados). */
+  youtube: { visualizacoes: number; videos: number; consulta: string; maisVisto: { titulo: string; link: string; visualizacoes: number; canal: string | null } | null } | null;
   /** Preco de venda no Brasil (Shopee, senao ML) dividido pelo preco na AliExpress. */
   vezesOPrecoDaOrigem: number | null;
   imagem: string | null;
@@ -205,6 +210,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
   const posAntes = new Map((anterior?.mlMaisVendidos || []).map((m) => [m.id, m.posicao]));
   const haAnterior = !!anterior && (anterior.shopee.length > 0 || anterior.mlMaisVendidos.length > 0);
   const palavrasAli = atual.aliexpress.map((a) => ({ a, p: palavrasDoTitulo(a.titulo) }));
+  const porProduto = new Map((atual.youtube || []).map((y) => [y.produto, y]));
   const palavrasShopee = atual.shopee.map((x) => ({ s: x, p: palavrasDoTitulo(x.titulo) }));
 
   type Base = { titulo: string; palavras: string[]; shopee: ProdutoShopee | null; ml: ItemMaisVendido | null };
@@ -299,6 +305,13 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
       sinais.push(`em alta na AliExpress${ali.preco ? ` por R$ ${ali.preco.toFixed(2).replace('.', ',')}` : ''}`);
     }
 
+    const yt = porProduto.get(b.shopee ? `S:${b.shopee.id}` : `M:${b.ml?.id}`) ?? (b.shopee && b.ml ? porProduto.get(`M:${b.ml.id}`) : undefined) ?? null;
+    if (yt && yt.visualizacoes >= 1000) {
+      fontes++;
+      pontos += pontosPorVisualizacoes(yt.visualizacoes);
+      sinais.push(`${yt.visualizacoes.toLocaleString('pt-BR')} visualizações em vídeos do último mês no YouTube`);
+    }
+
     const novo = haAnterior && ((b.shopee ? !vendasAntes.has(b.shopee.id) : true) && (b.ml ? !posAntes.has(b.ml.id) : true));
     if (novo && !sinais.includes('entrou na lista do ML esta semana')) sinais.push('novo no radar');
 
@@ -313,6 +326,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
       ml,
       buscaMl: busca ? { termo: busca.termo, grupo: busca.grupo } : null,
       aliexpress: ali ? { preco: ali.preco, pedidos: ali.pedidos, link: ali.link, titulo: ali.titulo } : null,
+      youtube: yt ? { visualizacoes: yt.visualizacoes, videos: yt.videos, consulta: yt.consulta, maisVisto: yt.maisVisto } : null,
       vezesOPrecoDaOrigem: vezes,
       imagem: b.shopee?.imagem ?? ali?.imagem ?? null,
       novoNoRadar: novo,
@@ -361,6 +375,7 @@ export const fontesLigadas = () => ({
   shopee: !!(config.shopeeAfiliadoAppId && config.shopeeAfiliadoSecret),
   aliexpress: !!(config.aliexpressAppKey && config.aliexpressAppSecret),
   mercadoLivre: getMlAuthStatus().authenticated,
+  youtube: youtubeLigado(),
 });
 
 async function pedir(url: string, init: RequestInit): Promise<any> {
@@ -494,7 +509,42 @@ export async function primeiraQueResponde<C, V extends unknown[]>(candidatas: C[
   throw primeiroErro ?? new Error('nenhuma categoria do tema tem lista');
 }
 
-async function fotografarTema(tema: string): Promise<TemaNaFoto> {
+/** Produtos do tema que vao ao YouTube: os mais vendidos da Shopee; sem Shopee, os primeiros do ML. Pura. */
+export function produtosParaOYoutube(t: Pick<TemaNaFoto, 'shopee' | 'mlMaisVendidos'>, quantos: number): Array<{ produto: string; consulta: string }> {
+  const base = t.shopee.length
+    ? t.shopee.map((s) => ({ produto: `S:${s.id}`, titulo: s.titulo }))
+    : t.mlMaisVendidos.filter((m) => m.titulo && !m.nosso).map((m) => ({ produto: `M:${m.id}`, titulo: m.titulo as string }));
+  const vistas = new Set<string>();
+  const out: Array<{ produto: string; consulta: string }> = [];
+  for (const b of base) {
+    const consulta = consultaDoProduto(palavrasDoTitulo(b.titulo));
+    if (consulta.split(' ').length < 2 || vistas.has(consulta)) continue; // 1 palavra e generico demais; consulta repetida gasta cota
+    vistas.add(consulta);
+    out.push({ produto: b.produto, consulta });
+    if (out.length >= quantos) break;
+  }
+  return out;
+}
+
+/** Consulta ja feita hoje (mesma consulta, outra foto do dia) e reaproveitada para poupar a cota. */
+async function fotografarYoutube(t: TemaNaFoto, doMesmoDia: Map<string, ProcuraNoYoutube>): Promise<void> {
+  t.youtube = [];
+  for (const p of produtosParaOYoutube(t, config.radarYoutubePorTema)) {
+    const pronto = doMesmoDia.get(p.consulta);
+    if (pronto) {
+      t.youtube.push({ ...pronto, produto: p.produto });
+      continue;
+    }
+    try {
+      t.youtube.push(await procurarNoYoutube(p.produto, p.consulta));
+    } catch (err) {
+      t.erros.push(`YouTube: ${msg(err)}`);
+      break; // cota ou chave: nao adianta insistir nos proximos
+    }
+  }
+}
+
+async function fotografarTema(tema: string, doMesmoDia: Map<string, ProcuraNoYoutube> = new Map()): Promise<TemaNaFoto> {
   const t: TemaNaFoto = { tema, shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [] };
   const ligadas = fontesLigadas();
   const n = config.radarProdutosPorTermo;
@@ -533,6 +583,7 @@ async function fotografarTema(tema: string): Promise<TemaNaFoto> {
       }, false);
     }
   }
+  if (ligadas.youtube) await fotografarYoutube(t, doMesmoDia);
   await esperar(700);
   return t;
 }
@@ -602,9 +653,16 @@ export function tirarFotoDoRadar(): Promise<FotoDoRadar> {
     const { temas } = ler();
     Object.assign(estado, { rodando: true, feitos: 0, total: temas.length, ultimaFalha: null });
     const foto: FotoDoRadar = { data: new Date().toISOString(), temas: [] };
+    // v75: o que o YouTube ja respondeu hoje (em outra busca do dia) nao e pedido de novo.
+    const hoje = agoraEmBrasilia(new Date()).dia;
+    const doMesmoDia = new Map<string, ProcuraNoYoutube>();
+    for (const f of ler().fotos) {
+      if (agoraEmBrasilia(new Date(f.data)).dia !== hoje) continue;
+      for (const tm of f.temas) for (const y of tm.youtube || []) doMesmoDia.set(y.consulta, y);
+    }
     for (const tema of temas) {
       estado.tema = tema;
-      foto.temas.push(await fotografarTema(tema));
+      foto.temas.push(await fotografarTema(tema, doMesmoDia));
       estado.feitos++;
     }
     // v73: a Shopee responde "System Error" em alguns temas, cada vez em temas diferentes. Uma segunda
@@ -730,6 +788,7 @@ export async function sondarRadarDeProdutos(tema = 'pet'): Promise<unknown> {
     respostas: await Promise.all([
       tentar('Shopee', l.shopee, () => shopeeCru(tema, 3), lerShopee),
       tentar('AliExpress', l.aliexpress, () => aliexpressCru(tema, 3), lerAliexpress),
+      tentar('YouTube', l.youtube, () => youtubeCru(tema), (r) => lerYoutube(r.busca, r.estatisticas)),
     ]),
   };
 }

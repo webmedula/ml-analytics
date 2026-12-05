@@ -32,7 +32,7 @@ const backupKeyEnv = envDeUmDestes(['BACKUP_API_KEY', 'BACKUP_PANEL_API_KEY', 'P
 
 export const config = {
   /** Versao — atualize a cada release. Exibida no cabecalho e em /health, sempre vinda do SERVIDOR. */
-  appVersion: 'analytics v74 (2026-12-05)',
+  appVersion: 'analytics v75 (2026-12-05)',
 
   port: Number(process.env.PORT || 3010),
   serviceApiKey: process.env.SERVICE_API_KEY || '',
@@ -74,6 +74,10 @@ export const config = {
   aliexpressAppKey: envDeUmDestes(['ALIEXPRESS_APP_KEY']).valor,
   aliexpressAppSecret: envDeUmDestes(['ALIEXPRESS_APP_SECRET']).valor,
   aliexpressTrackingId: envDeUmDestes(['ALIEXPRESS_TRACKING_ID']).valor,
+  /** v75: chave da YouTube Data API v3 (Google Cloud). Sem ela o radar nao consulta o YouTube. */
+  youtubeApiKey: envDeUmDestes(['YOUTUBE_API_KEY', 'GOOGLE_API_KEY']).valor,
+  /** v75: quantos produtos por tema vao ao YouTube (cada um custa 100 das 10.000 unidades diarias da chave). */
+  radarYoutubePorTema: inteiroPositivo(process.env.RADAR_YOUTUBE_POR_TEMA, 5),
   /** Quantos produtos pedir por termo em cada fonte. */
   radarProdutosPorTermo: inteiroPositivo(process.env.RADAR_PRODUTOS_POR_TERMO, 20),
   radarProdutosFotosRetencao: inteiroPositivo(process.env.RADAR_PRODUTOS_FOTOS_RETENCAO, 12),
