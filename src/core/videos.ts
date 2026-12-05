@@ -10,7 +10,7 @@ import { vendasPorAnuncioNoPeriodo, visitasPorAnuncioNoPeriodo } from '../db/ban
 import { hojeBrasilia, somarDias } from './operacao';
 
 /**
- * v69: VIDEOS DOS ANUNCIOS — video curto vertical (9:16, ~15 s) feito das fotos e da ficha do anuncio.
+ * v69 (layout v77): VIDEOS DOS ANUNCIOS — video curto vertical (9:16, ~15 s) feito das fotos e da ficha do anuncio.
  *
  * Modelo proprio com ffmpeg, sem custo por video:
  *   abertura  -> foto 1 com zoom lento + titulo em faixas laranja
@@ -146,15 +146,56 @@ export function extrairBeneficios(descricao: string, atributos: Array<{ id?: str
   for (const a of atributos) {
     if (out.length >= max) break;
     if (!a?.name || !a.value_name || ATRIBUTOS_IGNORADOS.has(String(a.id || ''))) continue;
-    if (/^(sim|não|nao|yes|no)$/i.test(a.value_name)) {
-      if (/^(sim|yes)$/i.test(a.value_name) && a.name.length <= 40) add(a.name);
-      continue;
-    }
-    if (a.value_name.length > 30) continue;
-    add(`${a.name}: ${a.value_name}`);
+    const frase = fraseDoAtributo(a.name, a.value_name);
+    if (frase) add(frase);
   }
   for (const l of semMarcador) { if (out.length >= max) break; add(l); }
   return out.slice(0, max);
+}
+
+/**
+ * v77: atributo da ficha tecnica dito como gente fala.
+ *   "Inclui controlador de cor: Sim"       -> "Já vem com controlador de cor"
+ *   "É dimerizável: Sim"                   -> "Dimerizável"
+ *   "Quantidade de LEDs por metro: 60"     -> "60 LEDs por metro"
+ *   "Material: Alumínio"                   -> "Material: Alumínio"
+ * Devolve null para "Não" e para valores que nao viram frase curta.
+ */
+export function fraseDoAtributo(nome: string, valor: string): string | null {
+  const n = String(nome || '').trim();
+  const v = String(valor || '').trim();
+  if (!n || !v) return null;
+  if (/^(não|nao|no)$/i.test(v)) return null;
+  if (/^(sim|yes)$/i.test(v)) {
+    if (n.length > 40) return null;
+    let m = /^(inclui|incluem|vem com|acompanha)\s+(.+)$/i.exec(n);
+    if (m) return 'Já vem com ' + m[2];
+    m = /^(é|e|são)\s+(.+)$/i.exec(n);
+    if (m) return m[2].charAt(0).toUpperCase() + m[2].slice(1);
+    m = /^(tem|possui)\s+(.+)$/i.exec(n);
+    if (m) return 'Com ' + m[2];
+    return n;
+  }
+  if (v.length > 30) return null;
+  const q = /^(quantidade|número|numero|total) de\s+(.+)$/i.exec(n);
+  if (q && /^\d/.test(v)) return `${v} ${q[2]}`;
+  return `${n}: ${v}`;
+}
+
+/**
+ * v77: titulo para a abertura. O titulo do ML e uma lista de palavras de busca; aqui fica o comeco,
+ * ate `max` caracteres, sem terminar em "+", "com", "de" nem em voltagem solta ("127 220v").
+ */
+export function tituloCurto(titulo: string, max = 40): string {
+  let t = encurtarTitulo(titulo, max);
+  for (let i = 0; i < 4; i++) {
+    const antes = t;
+    t = t.replace(/[\s+\-–,/|]+$/u, '')
+      .replace(/\s+(com|de|da|do|e|para|em|c\/|p\/)$/i, '')
+      .replace(/\s+(\d{2,3}\s*v?|\d{2,3}\s*\/?\s*\d{2,3}\s*v|bivolt)$/i, '');
+    if (t === antes) break;
+  }
+  return t || encurtarTitulo(titulo, max);
 }
 
 export function fmtPreco(n: number): string {
@@ -187,12 +228,12 @@ export function montarRoteiro(p: PedidoDeVideo, nFotos: number): Cena[] {
   const fotos = Math.max(1, nFotos);
   const beneficios = p.beneficios.map((b) => b.trim()).filter(Boolean).slice(0, 4);
   const cenas: Cena[] = [];
-  cenas.push({ tipo: 'abertura', duracao: 3.6, foto: 0, linhas: quebrarLinhas(encurtarTitulo(p.titulo, 60), 20, 3), zoom: 'entra' });
+  cenas.push({ tipo: 'abertura', duracao: 3.6, foto: 0, linhas: quebrarLinhas(tituloCurto(p.titulo, 56), 20, 3), zoom: 'entra' });
   beneficios.forEach((b, i) => {
     cenas.push({ tipo: 'beneficio', duracao: 3.0, foto: (i + 1) % fotos, linhas: quebrarLinhas(b, 24, 3), zoom: i % 2 === 0 ? 'sai' : 'entra' });
   });
   const preco = p.comPreco && p.preco != null && p.preco > 0 ? fmtPreco(p.preco) : null;
-  cenas.push({ tipo: 'final', duracao: 3.0, linhas: quebrarLinhas(encurtarTitulo(p.titulo, 40), 22, 2), preco, zoom: 'entra' });
+  cenas.push({ tipo: 'final', duracao: 3.2, foto: 0, linhas: quebrarLinhas(tituloCurto(p.titulo, 40), 24, 2), preco, zoom: 'entra' });
 
   // Sem beneficios suficientes o video fica curto: estica as cenas ate 12 s.
   const total = duracaoTotal(cenas);
@@ -244,30 +285,38 @@ function blocoDeTexto(a: Arquivos, linhas: string[], o: { fonte: string; tamanho
 export function montarFiltro(cenas: Cena[], a: Arquivos): { filtro: string; entradasDeFoto: Array<{ arquivo: string; duracao: number }> } {
   const partes: string[] = [];
   const entradasDeFoto: Array<{ arquivo: string; duracao: number }> = [];
-  const nFotosCena = cenas.filter((c) => c.tipo !== 'final').length;
+  const nFotosCena = cenas.length; // v77: o final tambem usa uma foto
   const idxLogo = nFotosCena;
   const idxCor = nFotosCena + 1;
   const nLogos = cenas.length; // uma copia do logo por cena
   partes.push(`[${idxLogo}:v]format=rgba,split=${nLogos}${Array.from({ length: nLogos }, (_, i) => `[lg${i}]`).join('')}`);
 
-  const CARTAO = 960;
-  const CARTAO_Y = 620;
+  // v77: foto maior (1040 de 1080) e mais alta; texto e logo no topo, rodape livre para os botoes do ML.
+  const CARTAO = 1040;
+  const CARTAO_Y = 500;
+  const TEXTO_Y = 315;
   let entrada = 0;
   cenas.forEach((c, i) => {
     const frames = Math.round(c.duracao * FPS);
-    if (c.tipo === 'final') {
-      partes.push(`[${idxCor}:v]trim=duration=${c.duracao},setpts=PTS-STARTPTS[fd${i}]`);
-      partes.push(`[lg${i}]scale=640:-1,pad=iw+64:ih+40:32:20:white,fade=t=in:st=0.15:d=0.4:alpha=1[lgf${i}]`);
-      let cadeia = `[fd${i}][lgf${i}]overlay=x=(W-w)/2:y=560:shortest=1`;
-      const textos = blocoDeTexto(a, c.linhas, { fonte: a.fonteTitulo, tamanho: 62, centroY: 960, cor: 'white', caixa: `${LARANJA}@0`, inicio: 0.45 });
-      if (c.preco) textos.push(drawtext(a, c.preco, { fonte: a.fonteTitulo, tamanho: 96, y: 1150, cor: '0x1d1d1f', caixa: 'white', inicio: 0.8 }));
-      cadeia += ',' + textos.join(',');
-      partes.push(`${cadeia},fps=${FPS},format=yuv420p,setsar=1[c${i}]`);
-      return;
-    }
     const arquivo = a.fotos[c.foto ?? 0] ?? a.fotos[0];
     entradasDeFoto.push({ arquivo, duracao: c.duracao });
     const k = entrada++;
+    if (c.tipo === 'final') {
+      // final: fundo laranja, logo, a foto principal num cartao, o nome do produto e o convite
+      const FOTO = 760;
+      partes.push(`[${idxCor}:v]trim=duration=${c.duracao},setpts=PTS-STARTPTS[fd${i}]`);
+      partes.push(`[lg${i}]scale=560:-1,pad=iw+56:ih+36:28:18:white[lgf${i}]`);
+      partes.push(`[${k}:v]format=rgb24,scale=${FOTO}:${FOTO}:force_original_aspect_ratio=decrease,pad=${FOTO + 40}:${FOTO + 40}:(ow-iw)/2:(oh-ih)/2:white,` +
+        `scale=${(FOTO + 40) * 2}:${(FOTO + 40) * 2},zoompan=z='1+0.06*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${FOTO + 40}x${FOTO + 40}:fps=${FPS}[ff${i}]`);
+      let cadeia = `[fd${i}][lgf${i}]overlay=x=(W-w)/2:y=150:shortest=1[fl${i}];[fl${i}][ff${i}]overlay=x=(W-w)/2:y=420:shortest=1`;
+      const textos = blocoDeTexto(a, c.linhas, { fonte: a.fonteTitulo, tamanho: 60, centroY: 1345, cor: 'white', caixa: `${LARANJA}@0`, inicio: 0.3 });
+      textos.push(c.preco
+        ? drawtext(a, c.preco, { fonte: a.fonteTitulo, tamanho: 92, y: 1480, cor: '0x1d1d1f', caixa: 'white', inicio: 0.7 })
+        : drawtext(a, 'Veja mais no anúncio', { fonte: a.fonteTexto, tamanho: 48, y: 1500, cor: '0x1d1d1f', caixa: 'white', inicio: 0.7 }));
+      cadeia += ',' + textos.join(',');
+      partes.push(`${cadeia},trim=duration=${c.duracao},fps=${FPS},format=yuv420p,setsar=1[c${i}]`);
+      return;
+    }
     const z = c.zoom === 'entra' ? `1+0.12*on/${frames}` : `1.12-0.12*on/${frames}`;
     partes.push(`[${k}:v]format=rgb24,split=2[bs${i}][fs${i}]`);
     // fundo: a propria foto cobrindo a tela, bem desfocada e um pouco escurecida
@@ -275,11 +324,11 @@ export function montarFiltro(cenas: Cena[], a: Arquivos): { filtro: string; entr
     // cartao: foto inteira num quadrado branco, com zoom lento (zoompan em 3x para nao tremer)
     partes.push(`[fs${i}]scale=${CARTAO}:${CARTAO}:force_original_aspect_ratio=decrease,pad=${CARTAO}:${CARTAO}:(ow-iw)/2:(oh-ih)/2:white,` +
       `scale=${CARTAO * 3}:${CARTAO * 3},zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${CARTAO}x${CARTAO}:fps=${FPS}[fz${i}]`);
-    partes.push(`[lg${i}]scale=300:-1,pad=iw+36:ih+22:18:11:white[lgs${i}]`);
-    let cadeia = `[bg${i}][fz${i}]overlay=x=(W-w)/2:y=${CARTAO_Y}:shortest=1[cf${i}];[cf${i}][lgs${i}]overlay=x=(W-w)/2:y=70`;
+    partes.push(`[lg${i}]scale=260:-1,pad=iw+32:ih+20:16:10:white[lgs${i}]`);
+    let cadeia = `[bg${i}][fz${i}]overlay=x=(W-w)/2:y=${CARTAO_Y}:shortest=1[cf${i}];[cf${i}][lgs${i}]overlay=x=(W-w)/2:y=44`;
     const textos = c.tipo === 'abertura'
-      ? blocoDeTexto(a, c.linhas, { fonte: a.fonteTitulo, tamanho: 64, centroY: 400, cor: 'white', caixa: LARANJA, inicio: 0.3 })
-      : blocoDeTexto(a, c.linhas, { fonte: a.fonteTexto, tamanho: 56, centroY: 400, cor: '0x1d1d1f', caixa: 'white', inicio: 0.25 });
+      ? blocoDeTexto(a, c.linhas, { fonte: a.fonteTitulo, tamanho: 62, centroY: TEXTO_Y, cor: 'white', caixa: LARANJA, inicio: 0.3 })
+      : blocoDeTexto(a, c.linhas, { fonte: a.fonteTexto, tamanho: 60, centroY: TEXTO_Y, cor: '0x1d1d1f', caixa: 'white', inicio: 0.25 });
     cadeia += ',' + textos.join(',');
     partes.push(`${cadeia},trim=duration=${c.duracao},fps=${FPS},format=yuv420p,setsar=1[c${i}]`);
   });
@@ -304,6 +353,8 @@ export function montarFiltro(cenas: Cena[], a: Arquivos): { filtro: string; entr
 export interface FichaDoVideo {
   itemId: string;
   titulo: string;
+  /** v77: titulo ja encurtado para a abertura */
+  tituloSugerido: string;
   preco: number | null;
   permalink: string | null;
   status: string | null;
@@ -319,10 +370,11 @@ export async function lerFicha(itemId: string): Promise<FichaDoVideo> {
   const fotos = (Array.isArray(item?.pictures) ? item.pictures : [])
     .map((p: any) => String(p?.secure_url || p?.url || ''))
     .filter((u: string) => /^https?:\/\//.test(u))
-    .slice(0, 6);
+    .slice(0, 12);
   return {
     itemId: String(item?.id || itemId),
     titulo: String(item?.title || ''),
+    tituloSugerido: tituloCurto(String(item?.title || ''), 40),
     preco: Number.isFinite(Number(item?.price)) ? Number(item.price) : null,
     permalink: item?.permalink ?? null,
     status: item?.status ?? null,
@@ -342,6 +394,8 @@ export interface RegistroDeVideo {
   titulo: string;
   beneficios: string[];
   comPreco: boolean;
+  /** v77: fotos escolhidas na aba (enderecos do proprio anuncio), na ordem; vazio = as primeiras */
+  fotos?: string[];
   duracao?: number;
   bytes?: number;
   geradoEm?: string;
@@ -465,13 +519,14 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
 let fila: Promise<void> = Promise.resolve();
 
 /** Coloca o video na fila (um por vez) e devolve o registro com situacao "gerando". */
-export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios: string[]; comPreco?: boolean }): RegistroDeVideo {
+export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios: string[]; comPreco?: boolean; fotos?: string[] }): RegistroDeVideo {
   const titulo = String(pedido.titulo || '').trim();
   if (!titulo) throw new Error('Falta o titulo.');
   const beneficios = (pedido.beneficios || []).map((b) => cortar(String(b || ''), 60)).filter(Boolean).slice(0, 4);
   const anterior = lerEstado()[itemId];
   if (anterior?.situacao === 'gerando') return anterior;
-  const reg: RegistroDeVideo = { itemId, situacao: 'gerando', titulo, beneficios, comPreco: !!pedido.comPreco };
+  const fotos = (pedido.fotos || []).map(String).filter((u) => /^https:\/\//.test(u)).slice(0, 6);
+  const reg: RegistroDeVideo = { itemId, situacao: 'gerando', titulo, beneficios, comPreco: !!pedido.comPreco, ...(fotos.length ? { fotos } : {}) };
   gravarRegistro(reg);
   fila = fila.then(() => gerarAgora(itemId, reg)).catch(() => undefined);
   return reg;
@@ -482,7 +537,9 @@ async function gerarAgora(itemId: string, reg: RegistroDeVideo): Promise<void> {
   try {
     const ficha = await lerFicha(itemId);
     const locais: string[] = [];
-    for (const [i, u] of ficha.fotos.slice(0, 5).entries()) {
+    // So baixa enderecos que estao no proprio anuncio (o pedido nao escolhe para onde o servidor liga).
+    const escolhidas = (reg.fotos || []).filter((u) => ficha.fotos.includes(u));
+    for (const [i, u] of (escolhidas.length ? escolhidas : ficha.fotos).slice(0, 5).entries()) {
       const destino = path.join(tmp, `f${i}`);
       if (await baixarFoto(u, destino)) locais.push(destino);
     }
