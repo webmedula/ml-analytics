@@ -240,7 +240,14 @@ export async function maisVendidosDaCategoria(categoriaId: string): Promise<Item
           link = p?.permalink ?? null;
           // v68: o ML muitas vezes devolve o produto sem buy_box_winner (preco vinha vazio no radar).
           // Ai vale o menor preco entre os anuncios do produto.
-          if (preco == null) preco = await menorPrecoDoProduto(id);
+          if (preco == null) preco = precoDaFaixa(p) ?? (await menorPrecoDoProduto(id));
+          // v70: produto "pai" (com variacoes) nao tem anuncios proprios; o preco esta nos filhos.
+          if (preco == null) {
+            for (const filho of filhosDoProduto(p).slice(0, 3)) {
+              preco = await precoDoFilho(filho);
+              if (preco != null) break;
+            }
+          }
           nosso = !!nossos?.produtos.has(id) || (!!nossos && p?.buy_box_winner?.seller_id === nossos.sellerId);
         } catch {
           nosso = !!nossos?.produtos.has(id);
@@ -250,6 +257,26 @@ export async function maisVendidosDaCategoria(categoriaId: string): Promise<Item
     }
     return saida.sort((a, b) => a.posicao - b.posicao);
   });
+}
+
+/** v70: faixa de preco que o ML manda no produto quando nao ha um vencedor unico. Pura. */
+export function precoDaFaixa(p: any): number | null {
+  const v = p?.buy_box_winner_price_range?.min?.price ?? p?.buy_box_winner_price_range?.min ?? null;
+  return typeof v === 'number' && v > 0 ? v : null;
+}
+
+/** Ids dos produtos filhos (variacoes) de um produto pai. Pura. */
+export function filhosDoProduto(p: any): string[] {
+  return (Array.isArray(p?.children_ids) ? p.children_ids : []).map(String).filter(Boolean);
+}
+
+async function precoDoFilho(id: string): Promise<number | null> {
+  try {
+    const f = await emCache(`prod:${id}`, () => mlGet<any>(`/products/${id}`));
+    return f?.buy_box_winner?.price ?? precoDaFaixa(f) ?? (await menorPrecoDoProduto(id));
+  } catch {
+    return null;
+  }
 }
 
 /** Menor preco de uma lista de anuncios de catalogo (/products/{id}/items). Pura. */
@@ -532,6 +559,45 @@ export function consultaRadar(): unknown {
     categorias: mudancas,
     resumoEmTexto: textoDoRadar(atual, anterior, mudancas),
   };
+}
+
+/** v70: /debug/mercado/preco — por que um mais vendido vem sem preco: resposta crua do produto e dos anuncios dele. */
+export async function sondarPreco(entrada: string): Promise<unknown> {
+  const tentar = async (rota: string, resumo?: (r: any) => unknown) => {
+    try {
+      const r = await mlGet<any>(rota);
+      return { rota, ok: true, ...(resumo ? { resumo: resumo(r) } : {}), amostra: JSON.stringify(r).slice(0, 1200) };
+    } catch (err) {
+      return { rota, ok: false, erro: erroLegivel(err) };
+    }
+  };
+  const cat = await resolverCategoria(entrada).catch(() => null);
+  if (!cat) return { mensagem: `Nao achei categoria do ML para "${entrada}".` };
+  let conteudo: any[] = [];
+  let erro: string | null = null;
+  try {
+    conteudo = (await mlGet<any>(`/highlights/${SITE}/category/${cat.id}`))?.content ?? [];
+  } catch (err) {
+    erro = erroLegivel(err);
+  }
+  const produtos = [];
+  for (const c of conteudo.slice(0, 3)) {
+    const id = String(c?.id);
+    if (c?.type === 'ITEM') {
+      produtos.push({ id, tipo: c.type, item: await tentar(`/items/${id}`, (r) => ({ price: r?.price })) });
+      continue;
+    }
+    produtos.push({
+      id,
+      tipo: c?.type,
+      produto: await tentar(`/products/${id}`, (r) => ({
+        chaves: Object.keys(r || {}), buy_box_winner: r?.buy_box_winner ?? null, buy_box_winner_price_range: r?.buy_box_winner_price_range ?? null,
+        children_ids: (r?.children_ids || []).slice(0, 5), parent_id: r?.parent_id ?? null, status: r?.status ?? null,
+      })),
+      anuncios: await tentar(`/products/${id}/items?limit=5`, (r) => ({ total: r?.paging?.total ?? null, precos: (r?.results || []).map((x: any) => x?.price) })),
+    });
+  }
+  return { categoria: cat, erro, tipos: conteudo.map((c) => c?.type), produtos };
 }
 
 /** /debug/mercado: resposta crua de cada rota do ML, para conferir o formato no primeiro teste. */

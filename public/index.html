@@ -2034,7 +2034,7 @@ function renderRadar() {
   }
 
   if ((r.errosPorTema || []).length) {
-    h += '<details style="margin:8px 0"><summary class="muted">⚠️ ' + r.errosPorTema.length + ' tema(s) com fonte que não respondeu</summary>' +
+    h += '<details open style="margin:8px 0"><summary class="muted">⚠️ ' + r.errosPorTema.length + ' tema(s) com fonte que não respondeu</summary>' +
       r.errosPorTema.map(e => '<div class="muted"><b>' + esc(e.tema) + '</b>: ' + esc(e.erros.join('; ')) + '</div>').join('') + '</details>';
   }
 

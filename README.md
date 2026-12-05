@@ -1,5 +1,11 @@
 # tiny-analytics
 
+> **v70 (2026-12-05):** radar de produtos — o preço do ML continuava vazio na v68. Agora tenta também a faixa de preço do produto
+> (`buy_box_winner_price_range`) e os produtos filhos (`children_ids`, quando o mais vendido é um produto "pai" com variações).
+> `/debug/mercado/preco?key=&tema=pet` mostra a resposta crua do ML para os 3 primeiros da lista (formato ainda não conferido).
+> Os erros por tema agora aparecem abertos na aba e dizem qual chamada falhou (categoria, mais vendidos ou buscas, em vez de só
+> "Mercado Livre"); Shopee e AliExpress ganham uma segunda tentativa após 3 s e há uma pausa entre os temas.
+>
 > **v68 (2026-12-05):** preço do Mercado Livre no Radar de produtos e no radar de mercado. O ML devolve muitos produtos de
 > catálogo sem `buy_box_winner`, e o preço ficava vazio ("—"). Agora, sem ele, vale o menor preço entre os anúncios do produto
 > (`/products/{id}/items`). Vale a partir da próxima busca.
