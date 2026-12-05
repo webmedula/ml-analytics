@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agruparTendencias, compararCategoria, contarCategorias, deveTirarFoto, pareceIdDeCategoria, textoDoRadar, CategoriaNaFoto } from './mercado';
+import { menorPreco, agruparTendencias, compararCategoria, contarCategorias, deveTirarFoto, pareceIdDeCategoria, textoDoRadar, CategoriaNaFoto } from './mercado';
 
 const item = (id: string, posicao: number, nosso = false, titulo = `Produto ${id}`) => ({ id, posicao, tipo: 'PRODUCT', titulo, preco: 10, nosso, link: null });
 const cat = (maisVendidos: any[], termos: string[] = []): CategoriaNaFoto => ({
@@ -13,6 +13,12 @@ describe('mercado', () => {
     expect(t[9].grupo).toBe('crescendo');
     expect(t[10].grupo).toBe('mais_buscado');
     expect(t[30].grupo).toBe('popular');
+  });
+
+  it('menor preço entre os anúncios do produto', () => {
+    expect(menorPreco([{ price: 30 }, { price: 19.9 }, { price: null }, { price: 0 }, {}])).toBe(19.9);
+    expect(menorPreco([])).toBeNull();
+    expect(menorPreco(undefined)).toBeNull();
   });
 
   it('reconhece id de categoria', () => {
