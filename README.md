@@ -1,5 +1,10 @@
 # tiny-analytics
 
+> **v73 (2026-12-05):** radar de produtos — (1) a aba recebia só as 100 ideias de maior nota de todos os temas juntos, então ao
+> filtrar um tema (ex.: acessórios carro) sumiam os mais vendidos do ML dele e parte da Shopee; agora vem tudo; (2) a nota por
+> vendas da Shopee batia no teto com 7,7 mil vendidos (tudo com 35): nova escala, 1 mil = 21, 10 mil = 28, 100 mil = 35;
+> (3) segunda passada no fim da busca, após 15 s, só nos temas em que a Shopee respondeu "System Error".
+>
 > **v72 (2026-12-05):** radar de produtos — (1) "+0 na semana" em tudo depois de duas buscas no mesmo dia: a comparação agora é com a
 > foto mais recente que tenha pelo menos 5 dias a menos (sem ela, não mostra "na semana" nem "novo"), e o arquivo guarda só a última
 > foto de cada dia; (2) busca em alta de uma palavra só ("cachorro") casava com quase todo produto do tema: agora só contam buscas

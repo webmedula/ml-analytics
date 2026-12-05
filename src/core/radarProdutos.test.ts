@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   assinaturaAliexpress, assinaturaShopee, buscaCasaComTitulo, ideiasDaFoto, ideiasDoTema, lerAliexpress, lerShopee, limparTemas,
-  fotoParaComparar, umaPorDia, ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
+  pontosPorVendas, fotoParaComparar, umaPorDia, ordemDeTentativa, primeiraQueResponde, palavrasDoTitulo, semelhanca, TemaNaFoto, textoDoRadarDeProdutos,
 } from './radarProdutos';
 
 const tema = (p: Partial<TemaNaFoto>): TemaNaFoto => ({ tema: 'pet', shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [], ...p });
@@ -101,6 +101,14 @@ describe('radar de produtos', () => {
     expect(fotoParaComparar(fotos.slice(1))).toBeNull(); // so fotos recentes: sem comparacao
     expect(fotoParaComparar([])).toBeNull();
     expect(umaPorDia(fotos).map((x) => x.data)).toEqual(['2026-11-30T12:00:00Z', '2026-12-05T14:48:00Z', '2026-12-07T12:00:00Z']);
+  });
+
+  it('pontos por vendas não batem no teto cedo', () => {
+    expect(Math.round(pontosPorVendas(5_344))).toBe(26);
+    expect(Math.round(pontosPorVendas(13_192))).toBe(29);
+    expect(Math.round(pontosPorVendas(100_000))).toBe(35);
+    expect(pontosPorVendas(50_000_000)).toBe(40);
+    expect(pontosPorVendas(0)).toBe(0);
   });
 
   it('limpa a lista de temas', () => {
