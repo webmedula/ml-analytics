@@ -132,10 +132,11 @@ export function semelhanca(a: string[], b: string[]): number {
   return comuns / Math.min(a.length, b.length);
 }
 
-/** A busca em alta casa com o titulo quando TODAS as palavras dela estao nele (busca de 1 palavra precisa ter 5+ letras). */
+/** A busca em alta casa com o titulo quando TODAS as palavras dela estao nele (e ela tem 2 ou mais palavras). */
 export function buscaCasaComTitulo(termo: string, palavras: string[]): boolean {
   const t = palavrasDoTitulo(termo);
-  if (!t.length || (t.length === 1 && t[0].length < 5)) return false;
+  // v72: busca de uma palavra so ("cachorro") casava com quase tudo do tema; so vale com 2 ou mais.
+  if (t.length < 2) return false;
   const s = new Set(palavras);
   return t.every((p) => s.has(p));
 }
@@ -498,8 +499,15 @@ function ler(): Arquivo {
 function salvar(a: Arquivo): void {
   fs.mkdirSync(path.dirname(config.radarProdutosPath), { recursive: true });
   const tmp = `${config.radarProdutosPath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ temas: a.temas, fotos: a.fotos.slice(-config.radarProdutosFotosRetencao) }), 'utf-8');
+  fs.writeFileSync(tmp, JSON.stringify({ temas: a.temas, fotos: umaPorDia(a.fotos).slice(-config.radarProdutosFotosRetencao) }), 'utf-8');
   fs.renameSync(tmp, config.radarProdutosPath);
+}
+
+/** v72: guarda so a ultima foto de cada dia (Brasilia), para "Buscar agora" repetido nao expulsar a semana anterior. */
+export function umaPorDia<T extends { data: string }>(fotos: T[]): T[] {
+  const porDia = new Map<string, T>();
+  for (const f of fotos) porDia.set(agoraEmBrasilia(new Date(f.data)).dia, f);
+  return [...porDia.values()];
 }
 
 /** Lista de temas vinda do painel: sem repetido, sem vazio, no maximo 25 de ate 60 letras. */
@@ -574,6 +582,18 @@ export function startRadarProdutosLoop(): void {
 
 // ---------------------------------------------------------------- consultas
 
+/**
+ * v72: a comparacao e com a foto mais recente que tenha pelo menos 5 dias a menos que a atual. Antes era a
+ * penultima, e duas buscas no mesmo dia davam "+0 na semana" em tudo e apagavam o "novo no radar".
+ */
+export function fotoParaComparar<T extends { data: string }>(fotos: T[], diasMinimos = 5): T | null {
+  const atual = fotos.at(-1);
+  if (!atual) return null;
+  const limite = new Date(atual.data).getTime() - diasMinimos * 24 * 3600 * 1000;
+  for (let i = fotos.length - 2; i >= 0; i--) if (new Date(fotos[i].data).getTime() <= limite) return fotos[i];
+  return null;
+}
+
 export interface ConsultaDoRadar {
   disponivel: boolean;
   mensagem?: string;
@@ -590,7 +610,7 @@ export interface ConsultaDoRadar {
 export function consultarRadarDeProdutos(entrada: { tema?: string; limite?: number; incluirOQueJaVendemos?: boolean } = {}): ConsultaDoRadar {
   const a = ler();
   const atual = a.fotos.at(-1) ?? null;
-  const anterior = a.fotos.length > 1 ? a.fotos[a.fotos.length - 2] : null;
+  const anterior = fotoParaComparar(a.fotos);
   const base = { fontes: fontesLigadas(), temas: a.temas, andamento: { ...estado } };
   if (!atual) {
     return {
