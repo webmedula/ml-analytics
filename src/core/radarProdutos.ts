@@ -181,6 +181,11 @@ export function lerAliexpress(resposta: any): ProdutoAli[] {
     .filter((p) => p.titulo);
 }
 
+/** 1 mil vendidos = 21, 10 mil = 28, 100 mil = 35, 1 milhao ou mais = 40. Pura. */
+export function pontosPorVendas(vendas: number): number {
+  return Math.min(40, 7 * Math.log10(Math.max(0, vendas) + 1));
+}
+
 const arred = (n: number, casas = 1) => Math.round(n * 10 ** casas) / 10 ** casas;
 
 /**
@@ -222,7 +227,8 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
       const naSemana = b.shopee.vendas != null && antes != null && b.shopee.vendas >= antes ? b.shopee.vendas - antes : null;
       shopee = { preco: b.shopee.preco, vendas: b.shopee.vendas, vendidosNaSemana: naSemana, link: b.shopee.link, loja: b.shopee.loja };
       if (b.shopee.vendas) {
-        pontos += Math.min(35, 9 * Math.log10(b.shopee.vendas + 1));
+        // v73: era min(35, 9*log10), que batia no teto com 7,7 mil vendidos e deixava tudo com a mesma nota.
+        pontos += pontosPorVendas(b.shopee.vendas);
         sinais.push(`${b.shopee.vendas.toLocaleString('pt-BR')} vendidos na Shopee`);
       }
       if (naSemana) {
@@ -547,6 +553,20 @@ export function tirarFotoDoRadar(): Promise<FotoDoRadar> {
       foto.temas.push(await fotografarTema(tema));
       estado.feitos++;
     }
+    // v73: a Shopee responde "System Error" em alguns temas, cada vez em temas diferentes. Uma segunda
+    // passada no fim, depois de uma pausa, so nos temas que ficaram sem ela.
+    const semShopee = foto.temas.filter((t) => t.shopee.length === 0 && t.erros.some((e) => e.startsWith('Shopee:')));
+    if (semShopee.length) await esperar(15_000);
+    for (const t of semShopee) {
+      estado.tema = `${t.tema} (Shopee de novo)`;
+      try {
+        t.shopee = lerShopee(await shopeeCru(t.tema, config.radarProdutosPorTermo));
+        t.erros = t.erros.filter((e) => !e.startsWith('Shopee:'));
+      } catch {
+        /* fica o erro da primeira passada */
+      }
+      await esperar(2000);
+    }
     const a = ler();
     salvar({ ...a, fotos: [...a.fotos, foto] });
     logger.info(`[RADAR-PRODUTOS] Foto guardada (${foto.temas.length} tema(s)).`);
@@ -632,7 +652,7 @@ export function consultarRadarDeProdutos(entrada: { tema?: string; limite?: numb
     fotoAtual: atual.data,
     fotoAnterior: anterior?.data ?? null,
     errosPorTema: atual.temas.filter((t) => t.erros.length).map((t) => ({ tema: t.tema, erros: t.erros })),
-    ideias: ideias.slice(0, Number.isFinite(n) && n > 0 ? Math.min(300, Math.trunc(n)) : 100),
+    ideias: ideias.slice(0, Number.isFinite(n) && n > 0 ? Math.min(1000, Math.trunc(n)) : 1000),
     resumoEmTexto,
   };
 }
