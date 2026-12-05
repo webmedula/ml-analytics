@@ -1,5 +1,10 @@
 # tiny-analytics
 
+> **v71 (2026-12-05):** radar de produtos — temas sem dado do ML ("Dimension CATEGORY with id MLB… not found" em pet, cozinha,
+> ferramentas, camping). O ML não tem lista de mais vendidos/buscas para toda categoria; agora o radar tenta as categorias previstas
+> para o tema e, para cada uma, as que ficam acima dela, até achar uma com lista. Shopee ("error [10000]: System Error", que vai e
+> volta): duas novas tentativas (3 s e 8 s) em vez de uma.
+>
 > **v70 (2026-12-05):** radar de produtos — o preço do ML continuava vazio na v68. Agora tenta também a faixa de preço do produto
 > (`buy_box_winner_price_range`) e os produtos filhos (`children_ids`, quando o mais vendido é um produto "pai" com variações).
 > `/debug/mercado/preco?key=&tema=pet` mostra a resposta crua do ML para os 3 primeiros da lista (formato ainda não conferido).

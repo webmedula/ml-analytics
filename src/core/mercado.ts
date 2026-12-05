@@ -194,6 +194,26 @@ export async function nomeDaCategoria(id: string): Promise<string> {
   });
 }
 
+/** v71: categorias acima desta, da mais proxima para a raiz (sem ela mesma). */
+export async function categoriasAcima(id: string): Promise<Array<{ id: string; nome: string }>> {
+  return emCache(`acima:${id}`, async () => {
+    try {
+      const c = await mlGet<any>(`/categories/${id}`);
+      return ordemDeSubida(c?.path_from_root, id);
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** path_from_root (raiz -> folha) vira a ordem de subida a partir da categoria. Pura. */
+export function ordemDeSubida(caminho: unknown, id: string): Array<{ id: string; nome: string }> {
+  return (Array.isArray(caminho) ? caminho : [])
+    .filter((p: any) => p?.id && p.id !== id)
+    .map((p: any) => ({ id: String(p.id), nome: String(p.name || p.id) }))
+    .reverse();
+}
+
 /** Texto livre ("luminaria de led") -> categorias do ML que o proprio ML preve. */
 export async function categoriasPorTexto(texto: string): Promise<Array<{ id: string; nome: string }>> {
   const r = await mlGet<any[]>(`/sites/${SITE}/domain_discovery/search?limit=3&q=${encodeURIComponent(texto)}`);

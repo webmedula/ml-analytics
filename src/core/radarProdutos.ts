@@ -4,7 +4,7 @@ import path from 'node:path';
 import { config } from '../config';
 import { logger } from '../logger';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
-import { agoraEmBrasilia, categoriasPorTexto, deveTirarFoto, ItemMaisVendido, maisVendidosDaCategoria, Tendencia, tendencias } from './mercado';
+import { agoraEmBrasilia, categoriasAcima, categoriasPorTexto, deveTirarFoto, ItemMaisVendido, maisVendidosDaCategoria, Tendencia, tendencias } from './mercado';
 
 /**
  * RADAR DE PRODUTOS (v67): ideias de produto para vender, olhando FORA do catalogo da MCS.
@@ -398,6 +398,41 @@ export async function aliexpressCru(tema: string, limite: number): Promise<any> 
 const msg = (err: any) => err?.message || String(err);
 const esperar = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
+/** Ordem de tentativa: 1a categoria prevista, as acima dela, 2a prevista, as acima dela... sem repetir. Pura. */
+export function ordemDeTentativa<T extends { id: string }>(previstas: T[], acima: T[][], max = 8): T[] {
+  const vistos = new Set<string>();
+  const out: T[] = [];
+  previstas.forEach((p, i) => {
+    for (const c of [p, ...(acima[i] || [])]) {
+      if (vistos.has(c.id)) continue;
+      vistos.add(c.id);
+      out.push(c);
+    }
+  });
+  return out.slice(0, max);
+}
+
+async function categoriasParaTentar(tema: string): Promise<Array<{ id: string; nome: string }>> {
+  const previstas = await categoriasPorTexto(tema);
+  const acima = [];
+  for (const p of previstas) acima.push(await categoriasAcima(p.id));
+  return ordemDeTentativa(previstas, acima);
+}
+
+/** Primeira candidata em que `f` responde com lista nao vazia. Se nenhuma, devolve o erro da primeira. */
+export async function primeiraQueResponde<C, V extends unknown[]>(candidatas: C[], f: (c: C) => Promise<V>): Promise<{ categoria: C; valor: V }> {
+  let primeiroErro: unknown = null;
+  for (const c of candidatas) {
+    try {
+      const valor = await f(c);
+      if (valor.length) return { categoria: c, valor };
+    } catch (err) {
+      primeiroErro ??= err;
+    }
+  }
+  throw primeiroErro ?? new Error('nenhuma categoria do tema tem lista');
+}
+
 async function fotografarTema(tema: string): Promise<TemaNaFoto> {
   const t: TemaNaFoto = { tema, shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [] };
   const ligadas = fontesLigadas();
@@ -405,26 +440,36 @@ async function fotografarTema(tema: string): Promise<TemaNaFoto> {
   // v70: cada chamada tem o proprio erro (antes uma falha escondia qual pedaco quebrou) e as de fora
   // ganham uma segunda tentativa depois de uma pausa, porque as duas APIs limitam chamadas seguidas.
   const tentar = async (nome: string, f: () => Promise<void>, repetir: boolean) => {
-    try {
-      await f();
-    } catch (err) {
-      if (!repetir) return void t.erros.push(`${nome}: ${msg(err)}`);
-      await esperar(3000);
+    const pausas = repetir ? [3000, 8000] : [];
+    for (let i = 0; ; i++) {
       try {
-        await f();
-      } catch (err2) {
-        t.erros.push(`${nome}: ${msg(err2)}`);
+        return await f();
+      } catch (err) {
+        if (i >= pausas.length) return void t.erros.push(`${nome}: ${msg(err)}`);
+        await esperar(pausas[i]);
       }
     }
   };
   if (ligadas.shopee) await tentar('Shopee', async () => void (t.shopee = lerShopee(await shopeeCru(tema, n))), true);
   if (ligadas.aliexpress) await tentar('AliExpress', async () => void (t.aliexpress = lerAliexpress(await aliexpressCru(tema, n))), true);
   if (ligadas.mercadoLivre) {
-    await tentar('Mercado Livre (categoria do tema)', async () => void (t.categoriaMl = (await categoriasPorTexto(tema))[0] ?? null), false);
-    if (t.categoriaMl) {
-      const id = t.categoriaMl.id;
-      await tentar('Mercado Livre (mais vendidos)', async () => void (t.mlMaisVendidos = await maisVendidosDaCategoria(id)), false);
-      await tentar('Mercado Livre (buscas em alta)', async () => void (t.mlBuscas = await tendencias(id)), false);
+    // v71: o ML nao tem lista de mais vendidos/buscas para toda categoria ("Dimension CATEGORY ... not found").
+    // Tenta as categorias que ele preve para o tema e, para cada uma, as que ficam acima dela.
+    let candidatas: Array<{ id: string; nome: string }> = [];
+    await tentar('Mercado Livre (categoria do tema)', async () => void (candidatas = await categoriasParaTentar(tema)), false);
+    if (candidatas.length) {
+      await tentar('Mercado Livre (mais vendidos)', async () => {
+        const r = await primeiraQueResponde(candidatas, (c) => maisVendidosDaCategoria(c.id));
+        t.categoriaMl = r.categoria;
+        t.mlMaisVendidos = r.valor;
+      }, false);
+      // As buscas em alta comecam pela categoria que deu certo nos mais vendidos.
+      const ordem = t.categoriaMl ? [t.categoriaMl, ...candidatas.filter((c) => c.id !== t.categoriaMl!.id)] : candidatas;
+      await tentar('Mercado Livre (buscas em alta)', async () => {
+        const r = await primeiraQueResponde(ordem, (c) => tendencias(c.id));
+        t.mlBuscas = r.valor;
+        t.categoriaMl ??= r.categoria;
+      }, false);
     }
   }
   await esperar(700);
