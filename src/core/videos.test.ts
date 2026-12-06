@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { trilhaValida, fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
+import { alinharFalas, iniciosDasCenas, trechosDaLegenda, trilhaValida, fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
 
 describe('textos do video', () => {
   it('corta sem partir palavra', () => {
@@ -133,5 +133,43 @@ describe('v78: trilha e atributos sem apelo', () => {
       { id: 'X3', name: 'Características do produto', value_name: 'Sem validade' },
       { id: 'X4', name: 'Tensão', value_name: '12V/24V' },
     ])).toEqual(['Tensão: 12V/24V']);
+  });
+});
+
+describe('v79: narracao e legenda', () => {
+  it('alinha as falas com as cenas (o final e sempre a ultima)', () => {
+    expect(alinharFalas(['abre', 'b1', 'b2', 'fim'], 2)).toEqual(['abre', 'b1', 'b2', 'fim']);
+    expect(alinharFalas(['abre', 'fim'], 2)).toEqual(['abre', '', '', 'fim']);
+    expect(alinharFalas(['abre', 'b1', 'b2', 'b3', 'fim'], 2)).toEqual(['abre', 'b1', 'b2', 'fim']);
+    expect(alinharFalas(undefined, 3)).toEqual([]);
+  });
+
+  it('a cena estica para caber a fala e as outras ficam como estavam', () => {
+    const p = { titulo: 'Lanterna', beneficios: ['Bivolt', 'Resistente', 'Com chicote'], falas: ['abre', 'uma fala comprida', '', '', 'fim'] };
+    const sem = montarRoteiro(p, 3);
+    const com = montarRoteiro(p, 3, [null, { arquivo: '/tmp/a.mp3', duracao: 5 }, null, null, null]);
+    expect(com[1].duracao).toBeGreaterThan(6);
+    expect(com[1].fala).toBe('uma fala comprida');
+    expect(com[0].audio).toBeUndefined();
+    expect(com[2].duracao).toBe(sem[2].duracao);
+  });
+
+  it('cada cena comeca onde a anterior termina menos a transicao', () => {
+    const c = montarRoteiro({ titulo: 'x', beneficios: ['a b c d', 'e f g h', 'i j k l'] }, 2);
+    const ini = iniciosDasCenas(c);
+    expect(ini[0]).toBe(0);
+    expect(ini[1]).toBeCloseTo(c[0].duracao - 0.45, 3);
+    expect(ini.at(-1)! + c.at(-1)!.duracao).toBeCloseTo(duracaoTotal(c), 1);
+  });
+
+  it('legenda: trechos de ate 2 linhas, em ordem, cobrindo a fala inteira', () => {
+    const fala = 'Os LEDs de alto brilho deixam o veículo visível de longe na estrada, de dia e de noite.';
+    const t = trechosDaLegenda(fala, 5);
+    expect(t.length).toBeGreaterThan(1);
+    expect(t.every((x) => x.linhas.length <= 2 && x.linhas.every((l) => l.length <= 30))).toBe(true);
+    expect(t.map((x) => x.linhas.join(' ')).join(' ')).toBe(fala);
+    for (let i = 1; i < t.length; i++) expect(t[i].de).toBeCloseTo(t[i - 1].ate, 2);
+    expect(t[0].de).toBe(0.35);
+    expect(t.at(-1)!.ate).toBeCloseTo(0.35 + 5 + 0.35, 1);
   });
 });

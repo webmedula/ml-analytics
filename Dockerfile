@@ -12,16 +12,27 @@ COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 RUN npm run build
 
-FROM node:24-alpine
+# v79: a etapa final passa de Alpine para Debian (trixie). Motivo: a voz dos videos (Kokoro, modelo
+# aberto) roda em Python com onnxruntime, que so tem pacote pronto para glibc. O ffmpeg vem do
+# Debian (7.x). O Node e o mesmo 24 (node:sqlite sem flag).
+FROM node:24-trixie-slim
 WORKDIR /app
 ENV NODE_ENV=production
-# v69: ffmpeg gera os videos dos anuncios (aba Videos). As fontes vao em assets/fontes-video.
-RUN apk add --no-cache ffmpeg
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg python3 python3-venv ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+# Kokoro: biblioteca num venv proprio + os dois arquivos do modelo (int8, ~92 MB, e as vozes, ~28 MB).
+# Se o download falhar o build falha aqui, em vez de subir um painel com a narracao quebrada.
+RUN python3 -m venv /opt/kokoro/venv \
+ && /opt/kokoro/venv/bin/pip install --no-cache-dir kokoro-onnx==0.6.1 soundfile==0.14.0 \
+ && curl -fL --retry 3 -o /opt/kokoro/kokoro.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx \
+ && curl -fL --retry 3 -o /opt/kokoro/voices.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 COPY --from=build /app/dist ./dist
 COPY public ./public
 COPY assets ./assets
+COPY scripts ./scripts
 VOLUME ["/app/data"]
 EXPOSE 3010
 CMD ["node", "dist/index.js"]

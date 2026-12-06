@@ -225,7 +225,12 @@ export interface Cena {
   /** so no final */
   preco?: string | null;
   zoom: 'entra' | 'sai';
+  /** v79: fala do locutor nesta cena e o audio ja gerado (com a duracao medida) */
+  fala?: string;
+  audio?: AudioDaCena | null;
 }
+
+export interface AudioDaCena { arquivo: string; duracao: number }
 
 export interface PedidoDeVideo {
   titulo: string;
@@ -235,10 +240,21 @@ export interface PedidoDeVideo {
   comPreco?: boolean;
   /** v78: trilha de fundo; padrao 'animada' */
   trilha?: Trilha;
+  /** v79: falas do locutor, uma por cena: [abertura, ...beneficios, final]. Vazia = cena sem fala. */
+  falas?: string[];
 }
 
-/** Monta as cenas. Garante 12 a 20 s (o ML aceita 10 a 60). */
-export function montarRoteiro(p: PedidoDeVideo, nFotos: number): Cena[] {
+/** Folga depois da fala, antes de trocar de cena. */
+const RESPIRO = 0.85;
+/** Quando a fala comeca dentro da cena (depois da transicao). */
+export const ATRASO_DA_FALA = 0.35;
+
+/**
+ * Monta as cenas. Sem narracao: 12 a 20 s. Com narracao (v79), cada cena dura o que a fala pedir
+ * (o ML aceita de 10 a 60 s; com 6 cenas de fala curta fica perto de 25 s).
+ * `audios` segue a ordem das cenas: [abertura, ...beneficios, final].
+ */
+export function montarRoteiro(p: PedidoDeVideo, nFotos: number, audios: Array<AudioDaCena | null> = []): Cena[] {
   const fotos = Math.max(1, nFotos);
   const beneficios = p.beneficios.map((b) => b.trim()).filter(Boolean).slice(0, 4);
   const cenas: Cena[] = [];
@@ -249,6 +265,16 @@ export function montarRoteiro(p: PedidoDeVideo, nFotos: number): Cena[] {
   const preco = p.comPreco && p.preco != null && p.preco > 0 ? fmtPreco(p.preco) : null;
   cenas.push({ tipo: 'final', duracao: 3.2, foto: 0, linhas: quebrarLinhas(tituloCurto(p.titulo, 40), 24, 2), preco, zoom: 'entra' });
 
+  // v79: fala e audio de cada cena; a cena estica para caber a fala inteira.
+  const falas = alinharFalas(p.falas, beneficios.length);
+  cenas.forEach((c, i) => {
+    const audio = audios[i] ?? null;
+    if (!falas[i] || !audio) return;
+    c.fala = falas[i];
+    c.audio = audio;
+    c.duracao = Math.max(c.duracao, Math.round((ATRASO_DA_FALA + audio.duracao + RESPIRO) * 100) / 100);
+  });
+
   // Sem beneficios suficientes o video fica curto: estica as cenas ate 12 s.
   const total = duracaoTotal(cenas);
   if (total < 12) {
@@ -256,6 +282,46 @@ export function montarRoteiro(p: PedidoDeVideo, nFotos: number): Cena[] {
     for (const c of cenas) c.duracao = Math.round((c.duracao + extra) * 100) / 100;
   }
   return cenas;
+}
+
+/**
+ * Falas na ordem das cenas. `falas` vem como [abertura, ...uma por beneficio digitado, final]; o
+ * final e sempre o ultimo item, mesmo com menos beneficios que falas.
+ */
+export function alinharFalas(falas: string[] | undefined, nBeneficios: number): string[] {
+  const f = (falas || []).map((x) => String(x || '').replace(/\s+/g, ' ').trim());
+  if (!f.length) return [];
+  const final = f.length >= 2 ? f[f.length - 1] : '';
+  const meio = f.slice(1, Math.max(1, f.length - 1)).slice(0, nBeneficios);
+  while (meio.length < nBeneficios) meio.push('');
+  return [f[0] || '', ...meio, final];
+}
+
+/** Segundo em que cada cena comeca no video pronto (as transicoes sobrepoem as cenas). */
+export function iniciosDasCenas(cenas: Cena[]): number[] {
+  const out: number[] = [];
+  let t = 0;
+  for (const c of cenas) { out.push(Math.round(t * 1000) / 1000); t += c.duracao - TRANSICAO; }
+  return out;
+}
+
+/**
+ * v79: LEGENDA. A fala e dividida em trechos de ate 2 linhas e cada trecho fica na tela por um
+ * tempo proporcional ao seu tamanho, dentro da duracao do audio. Tempos relativos ao comeco da cena.
+ */
+export function trechosDaLegenda(fala: string, duracaoAudio: number, larguraLinha = 30): Array<{ linhas: string[]; de: number; ate: number }> {
+  const linhas = quebrarLinhas(fala, larguraLinha, 99);
+  const blocos: string[][] = [];
+  for (let i = 0; i < linhas.length; i += 2) blocos.push(linhas.slice(i, i + 2));
+  const total = blocos.reduce((s, b) => s + b.join(' ').length, 0) || 1;
+  let t = ATRASO_DA_FALA;
+  return blocos.map((b, i) => {
+    const d = (b.join(' ').length / total) * duracaoAudio;
+    const de = Math.round(t * 100) / 100;
+    t += d;
+    const ate = Math.round((i === blocos.length - 1 ? t + 0.35 : t) * 100) / 100;
+    return { linhas: b, de, ate };
+  });
 }
 
 export function duracaoTotal(cenas: Cena[]): number {
@@ -283,6 +349,20 @@ function drawtext(a: Arquivos, linha: string, o: { fonte: string; tamanho: numbe
   return `drawtext=fontfile='${caminhoFiltro(o.fonte)}':textfile='${caminhoFiltro(a.texto(linha))}':expansion=none` +
     `:fontsize=${o.tamanho}:fontcolor=${o.cor}:box=1:boxcolor=${o.caixa}:boxborderw=18` +
     `:x=(w-text_w)/2:y=${o.y}+24*(1-${ent}):alpha=${ent}`;
+}
+
+/** v79: linhas da legenda de uma cena (caixa escura, letra branca), logo abaixo da foto. */
+function legendaDaCena(a: Arquivos, c: Cena, y: number): string[] {
+  if (!c.fala || !c.audio) return [];
+  const out: string[] = [];
+  for (const t of trechosDaLegenda(c.fala, c.audio.duracao)) {
+    t.linhas.forEach((l, k) => {
+      out.push(`drawtext=fontfile='${caminhoFiltro(a.fonteTexto)}':textfile='${caminhoFiltro(a.texto(l))}':expansion=none` +
+        `:fontsize=50:fontcolor=white:box=1:boxcolor=black@0.72:boxborderw=14:x=(w-text_w)/2:y=${y + k * 80}` +
+        `:enable='between(t\\,${t.de}\\,${t.ate})'`);
+    });
+  }
+  return out;
 }
 
 /**
@@ -337,6 +417,7 @@ export function montarFiltro(cenas: Cena[], a: Arquivos): { filtro: string; entr
       textos.push(c.preco
         ? drawtext(a, c.preco, { fonte: a.fonteTitulo, tamanho: 92, y: 1480, cor: '0x1d1d1f', caixa: 'white', inicio: 0.7 })
         : drawtext(a, 'Veja mais no anúncio', { fonte: a.fonteTexto, tamanho: 48, y: 1500, cor: 'white', caixa: LARANJA, inicio: 0.7 }));
+      textos.push(...legendaDaCena(a, c, 1640));
       cadeia += ',' + textos.join(',');
       partes.push(`${cadeia},trim=duration=${c.duracao},fps=${FPS},format=yuv420p,setsar=1[c${i}]`);
       return;
@@ -353,6 +434,7 @@ export function montarFiltro(cenas: Cena[], a: Arquivos): { filtro: string; entr
     const textos = c.tipo === 'abertura'
       ? blocoDeTexto(a, c.linhas, { fonte: a.fonteTitulo, tamanho: 62, centroY: TEXTO_Y, cor: 'white', caixa: LARANJA, inicio: 0.3 })
       : blocoDeTexto(a, c.linhas, { fonte: a.fonteTexto, tamanho: 60, centroY: TEXTO_Y, cor: '0x1d1d1f', caixa: 'white', inicio: 0.25 });
+    textos.push(...legendaDaCena(a, c, CARTAO_Y + CARTAO + 36));
     cadeia += ',' + textos.join(',');
     partes.push(`${cadeia},trim=duration=${c.duracao},fps=${FPS},format=yuv420p,setsar=1[c${i}]`);
   });
@@ -389,13 +471,20 @@ export interface FichaDoVideo {
 }
 
 export async function lerFicha(itemId: string): Promise<FichaDoVideo> {
+  return (await lerAnuncioCompleto(itemId)).ficha;
+}
+
+/** v79: a ficha + a descricao e os atributos crus (a IA do roteiro le os tres). */
+export async function lerAnuncioCompleto(itemId: string): Promise<{ ficha: FichaDoVideo; descricao: string; atributos: Array<{ id?: string; name?: string; value_name?: string | null }> }> {
   const item = await mlGet<any>(`/items/${encodeURIComponent(itemId)}`);
   const desc = await mlGet<any>(`/items/${encodeURIComponent(itemId)}/description`).catch(() => null);
   const fotos = (Array.isArray(item?.pictures) ? item.pictures : [])
     .map((p: any) => String(p?.secure_url || p?.url || ''))
     .filter((u: string) => /^https?:\/\//.test(u))
     .slice(0, 12);
-  return {
+  const descricao = String(desc?.plain_text || desc?.text || '');
+  const atributos = Array.isArray(item?.attributes) ? item.attributes : [];
+  const ficha: FichaDoVideo = {
     itemId: String(item?.id || itemId),
     titulo: String(item?.title || ''),
     tituloSugerido: tituloCurto(String(item?.title || ''), 40),
@@ -403,9 +492,10 @@ export async function lerFicha(itemId: string): Promise<FichaDoVideo> {
     permalink: item?.permalink ?? null,
     status: item?.status ?? null,
     fotos,
-    beneficiosSugeridos: extrairBeneficios(String(desc?.plain_text || desc?.text || ''), item?.attributes || []),
+    beneficiosSugeridos: extrairBeneficios(descricao, atributos),
     videoNoAnuncio: item?.video_id ?? null,
   };
+  return { ficha, descricao, atributos };
 }
 
 // ------------------------------------------------------------------ estado (data/videos)
@@ -419,6 +509,11 @@ export interface RegistroDeVideo {
   beneficios: string[];
   comPreco: boolean;
   trilha?: Trilha;
+  /** v79: falas do locutor [abertura, ...beneficios, final] e a voz escolhida; sem falas = sem narracao */
+  falas?: string[];
+  voz?: string;
+  /** aviso quando a narracao foi pedida mas nao saiu (o video sai sem voz) */
+  avisoVoz?: string;
   /** v77: fotos escolhidas na aba (enderecos do proprio anuncio), na ordem; vazio = as primeiras */
   fotos?: string[];
   duracao?: number;
@@ -498,7 +593,7 @@ async function baixarFoto(url: string, destino: string): Promise<boolean> {
  * Gera o MP4 a partir de arquivos de foto locais (usado pela geracao real e pelo teste).
  * Devolve a duracao do video.
  */
-export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, saida: string): Promise<{ duracao: number }> {
+export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, saida: string, audios: Array<AudioDaCena | null> = []): Promise<{ duracao: number }> {
   if (!fotos.length) throw new Error('Anuncio sem fotos.');
   const raiz = pastaAssets();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'video-'));
@@ -515,7 +610,7 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
         return f;
       },
     };
-    const cenas = montarRoteiro(pedido, fotos.length);
+    const cenas = montarRoteiro(pedido, fotos.length, audios);
     const { filtro, entradasDeFoto } = montarFiltro(cenas, arquivos);
     const total = duracaoTotal(cenas);
     const final = cenas.find((c) => c.tipo === 'final');
@@ -526,15 +621,27 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
     const trilha = trilhaValida(pedido.trilha);
     const arquivoTrilha = path.join(raiz, 'assets', 'trilhas', `${trilha}.m4a`);
     const comTrilha = trilha !== 'nenhuma' && fs.existsSync(arquivoTrilha);
-    if (comTrilha) args.push('-i', arquivoTrilha);
+    if (comTrilha) args.push('-stream_loop', '-1', '-i', arquivoTrilha); // v79: repete se o video passar da trilha
     else args.push('-f', 'lavfi', '-t', String(total), '-i', 'anullsrc=r=44100:cl=stereo');
     const idxAudio = entradasDeFoto.length + 2;
     // v76: o filtro vai direto no argumento. `-filter_complex_script` saiu do ffmpeg 8 (o do Alpine em
     // producao), e `-/filter_complex` nao existe no 6; o argumento direto funciona em todos.
-    // trilha: volume de fundo, entrada curta e saida suave no fim do video
-    const filtroAudio = comTrilha
-      ? `;[${idxAudio}:a]atrim=duration=${total},volume=0.7,afade=t=in:st=0:d=0.3,afade=t=out:st=${Math.max(0, total - 1.6).toFixed(2)}:d=1.6[a]`
-      : `;[${idxAudio}:a]anull[a]`;
+    // trilha: volume de fundo, entrada curta e saida suave no fim do video.
+    // v79: com narracao, a trilha baixa e cada fala entra no comeco da sua cena.
+    const inicios = iniciosDasCenas(cenas);
+    const falas = cenas.map((c, k) => (c.audio ? { arquivo: c.audio.arquivo, em: inicios[k] + ATRASO_DA_FALA } : null)).filter((x): x is { arquivo: string; em: number } => !!x);
+    falas.forEach((f) => args.push('-i', f.arquivo));
+    const volTrilha = falas.length ? 0.22 : 0.7;
+    const fimFade = `afade=t=out:st=${Math.max(0, total - 1.6).toFixed(2)}:d=1.6`;
+    let filtroAudio = comTrilha
+      ? `;[${idxAudio}:a]atrim=duration=${total},volume=${volTrilha},afade=t=in:st=0:d=0.3,${fimFade}[fundo]`
+      : `;[${idxAudio}:a]anull[fundo]`;
+    falas.forEach((f, k) => {
+      filtroAudio += `;[${idxAudio + 1 + k}:a]aresample=44100,aformat=channel_layouts=stereo,volume=1.5,adelay=${Math.round(f.em * 1000)}:all=1[fala${k}]`;
+    });
+    filtroAudio += falas.length
+      ? `;[fundo]${falas.map((_, k) => `[fala${k}]`).join('')}amix=inputs=${falas.length + 1}:duration=first:normalize=0,alimiter=limit=0.95[a]`
+      : ';[fundo]anull[a]';
     args.push('-filter_complex', filtro + filtroAudio, '-map', '[v]', '-map', '[a]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', String(FPS),
       '-c:a', 'aac', '-b:a', '128k', '-t', String(total), '-movflags', '+faststart', saida);
@@ -552,14 +659,21 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
 let fila: Promise<void> = Promise.resolve();
 
 /** Coloca o video na fila (um por vez) e devolve o registro com situacao "gerando". */
-export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios: string[]; comPreco?: boolean; fotos?: string[]; trilha?: string }): RegistroDeVideo {
+export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios: string[]; comPreco?: boolean; fotos?: string[]; trilha?: string; falas?: string[]; voz?: string }): RegistroDeVideo {
   const titulo = String(pedido.titulo || '').trim();
   if (!titulo) throw new Error('Falta o titulo.');
   const beneficios = (pedido.beneficios || []).map((b) => cortar(String(b || ''), 60)).filter(Boolean).slice(0, 4);
   const anterior = lerEstado()[itemId];
   if (anterior?.situacao === 'gerando') return anterior;
   const fotos = (pedido.fotos || []).map(String).filter((u) => /^https:\/\//.test(u)).slice(0, 6);
-  const reg: RegistroDeVideo = { itemId, situacao: 'gerando', titulo, beneficios, comPreco: !!pedido.comPreco, trilha: trilhaValida(pedido.trilha), ...(fotos.length ? { fotos } : {}) };
+  // falas: [abertura, uma por beneficio digitado (na mesma ordem), final]; cada uma ate 160 caracteres
+  const falas = (pedido.falas || []).slice(0, 6).map((f) => cortar(String(f || '').replace(/\s+/g, ' ').trim(), 160));
+  const comFala = falas.some(Boolean);
+  const reg: RegistroDeVideo = {
+    itemId, situacao: 'gerando', titulo, beneficios, comPreco: !!pedido.comPreco, trilha: trilhaValida(pedido.trilha),
+    ...(fotos.length ? { fotos } : {}),
+    ...(comFala ? { falas, voz: String(pedido.voz || '').slice(0, 64) } : {}),
+  };
   gravarRegistro(reg);
   fila = fila.then(() => gerarAgora(itemId, reg)).catch(() => undefined);
   return reg;
@@ -579,9 +693,28 @@ async function gerarAgora(itemId: string, reg: RegistroDeVideo): Promise<void> {
     if (!locais.length) throw new Error('Nao consegui baixar as fotos do anuncio.');
     const saida = caminhoDoVideo(itemId);
     const temp = saida + '.tmp.mp4';
-    const { duracao } = await renderizarVideo(locais, { titulo: reg.titulo, beneficios: reg.beneficios, preco: ficha.preco, comPreco: reg.comPreco, trilha: reg.trilha }, temp);
+    // v79: narracao. Uma fala por cena vira um MP3; se o servico de voz falhar, o video sai sem voz e avisa.
+    const audios: Array<AudioDaCena | null> = [];
+    let avisoVoz: string | undefined;
+    const falas = alinharFalas(reg.falas, reg.beneficios.length);
+    if (falas.some(Boolean)) {
+      try {
+        const voz = await import('./vozVideos');
+        for (const [i, fala] of falas.entries()) {
+          if (!fala) { audios.push(null); continue; }
+          const arq = path.join(tmp, `fala${i}.wav`) // o Kokoro grava WAV; os outros mandam MP3 (o ffmpeg le pelo conteudo);
+          await voz.sintetizar(fala, reg.voz, arq);
+          audios.push({ arquivo: arq, duracao: await voz.duracaoDoAudio(arq) });
+        }
+      } catch (err: any) {
+        avisoVoz = `Saiu sem narracao: ${err?.message || err}`;
+        logger.warn(`[videos] ${itemId}: ${avisoVoz}`);
+        audios.length = 0;
+      }
+    }
+    const { duracao } = await renderizarVideo(locais, { titulo: reg.titulo, beneficios: reg.beneficios, preco: ficha.preco, comPreco: reg.comPreco, trilha: reg.trilha, falas: reg.falas }, temp, audios);
     fs.renameSync(temp, saida);
-    gravarRegistro({ ...reg, situacao: 'pronto', duracao, bytes: fs.statSync(saida).size, geradoEm: new Date().toISOString() });
+    gravarRegistro({ ...reg, ...(avisoVoz ? { avisoVoz } : {}), situacao: 'pronto', duracao, bytes: fs.statSync(saida).size, geradoEm: new Date().toISOString() });
   } catch (err: any) {
     logger.warn(`[videos] ${itemId}: ${err?.message || err}`);
     gravarRegistro({ ...reg, situacao: 'erro', erro: String(err?.message || err) });

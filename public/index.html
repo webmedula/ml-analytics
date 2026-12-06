@@ -107,6 +107,9 @@
 .vid-editor .campos { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 8px; }
 .vid-editor input.txt { padding: 8px 10px; border-radius: var(--mcs-raio-p); background: #fff; color: var(--text); border: 1px solid var(--mcs-campo); font-family: inherit; font-size: 13px; width: 100%; }
 .vid-fotos { display: flex; gap: 6px; flex-wrap: wrap; }
+.vid-par { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 8px; }
+@media (max-width: 700px) { .vid-par { grid-template-columns: 1fr; } }
+.vid-fala { background: #fffaf5 !important; }
 .vid-foto { position: relative; cursor: pointer; opacity: .4; line-height: 0; }
 .vid-foto.on { opacity: 1; }
 .vid-foto img { width: 72px; height: 72px; object-fit: contain; background: #fff; border: 2px solid var(--border); border-radius: 8px; }
@@ -248,7 +251,7 @@
         <button class="secondary" onclick="carregarVideos()">Atualizar</button>
       </div>
     </div>
-    <div class="insight" style="margin-top:12px">Vídeo vertical de 12 a 20 segundos feito das fotos do anúncio: título, até 4 benefícios, o logo e música de fundo. Você revisa o texto, gera, assiste e baixa. Sem preço: o Mercado Livre recusa clip com preço, promoção, frete ou contato. Marque "publicado" no dia em que subir, para a aba comparar a conversão antes e depois.</div>
+    <div class="insight" style="margin-top:12px">Vídeo vertical de 12 a 30 segundos feito das fotos do anúncio: título, até 4 benefícios, o logo, música de fundo e, se quiser, narração com legenda. Você revisa o texto, gera, assiste e baixa. Sem preço: o Mercado Livre recusa clip com preço, promoção, frete ou contato. Marque "publicado" no dia em que subir, para a aba comparar a conversão antes e depois.</div>
     <div id="videosBody" style="margin-top:12px"><div class="muted">Carregando…</div></div>
   </section>
   <section class="panel aba-compras" style="display:none">
@@ -1814,6 +1817,7 @@ let vidAberto = null;          // itemId com o editor/player aberto
 let vidFicha = {};             // itemId -> ficha do ML
 let vidBlob = {};              // itemId -> { url, geradoEm }
 let vidRefazer = {};           // itemId -> editor aberto para refazer
+let vidVoz = null;              // v79: { ia, provedor, vozes, padrao } do servidor
 let vidFotos = {};             // v77: itemId -> endereços das fotos escolhidas, na ordem do clique
 let vidTimer = null;
 const VID_SITUACAO = { gerando: 'Gerando…', pronto: 'Para revisar', aprovado: 'Aprovado', publicado: 'Publicado', erro: 'Deu erro' };
@@ -1868,6 +1872,7 @@ async function lerFichaVid(itemId) {
 
 async function abrirVideo(itemId) {
   if (vidAberto === itemId) { vidAberto = null; renderVideos(); return; }
+  if (!vidVoz) { try { vidVoz = await api('/api/videos-voz'); } catch (e) { vidVoz = {}; } }
   vidAberto = itemId; renderVideos();
   const a = videos.anuncios.find(x => x.itemId === itemId);
   if (!vidFicha[itemId] && (!a.video || a.video.situacao === 'erro')) {
@@ -1883,13 +1888,23 @@ function editorDoVideo(a, refazendo) {
   const base = refazendo && a.video ? a.video : { titulo: f.tituloSugerido || f.titulo, beneficios: f.beneficiosSugeridos || [], comPreco: false };
   if (!vidFotos[a.itemId]) vidFotos[a.itemId] = (refazendo && a.video && a.video.fotos && a.video.fotos.length ? a.video.fotos.filter(u => (f.fotos || []).includes(u)) : (f.fotos || []).slice(0, 5));
   const esc_ = vidFotos[a.itemId];
-  const bens = [0, 1, 2, 3].map(i => '<input class="txt vid-ben" maxlength="60" placeholder="Benefício ' + (i + 1) + ' (opcional)" value="' + esc(base.beneficios[i] || '') + '" oninput="vidConferir()">').join('');
+  // v79: falas do locutor. Guardadas como [abertura, uma por benefício, final].
+  const fl = base.falas || [];
+  const falaDe = i => fl.length >= 2 && i + 1 < fl.length - 1 ? fl[i + 1] : '';
+  const vz = vidVoz || {};
+  const campoFala = (cls, rotulo, valor) => '<input class="txt vid-fala ' + cls + '" maxlength="160" placeholder="🎙 ' + rotulo + '" value="' + esc(valor || '') + '" oninput="vidConferir()">';
+  const bens = [0, 1, 2, 3].map(i => '<div class="vid-par"><input class="txt vid-ben" maxlength="60" placeholder="Benefício ' + (i + 1) + ' (opcional)" value="' + esc(base.beneficios[i] || '') + '" oninput="vidConferir()">' + campoFala('vid-fala-ben', 'O que o locutor diz nesta cena (opcional)', falaDe(i)) + '</div>').join('');
+  const blocoVoz = vz.provedor
+    ? '<div class="row"><label class="muted">Voz do locutor <select class="mini" id="vidVozSel" style="max-width:240px">' + (vz.vozes || []).map(o => '<option value="' + esc(o.id) + '"' + ((base.voz || vz.padrao || '') === o.id ? ' selected' : '') + '>' + esc(o.nome) + '</option>').join('') + '</select></label>' + '<button class="secondary" id="vidVozBtn" onclick="ouvirVoz()">▶ Ouvir voz</button>' + '<span class="muted">A legenda acompanha a fala. Deixe as falas vazias para um vídeo sem narração.</span></div>' + (vz.erro ? '<div class="vid-aviso">Não consegui listar as vozes: ' + esc(vz.erro) + '</div>' : '')
+    : '<div class="muted">🎙 Narração: ainda falta ligar o serviço de voz neste servidor. Enquanto isso as falas ficam guardadas, mas o vídeo sai sem voz.</div>';
   return '<div class="vid-editor"><div class="campos">' +
     '<div class="muted">Fotos do vídeo: clique para tirar ou pôr. O número é a ordem; a 1 abre e fecha o vídeo, as outras acompanham os benefícios. Até 5.</div>' +
     '<div class="vid-fotos">' + (f.fotos || []).map((u, i) => { const n = esc_.indexOf(u); return '<span class="vid-foto' + (n >= 0 ? ' on' : '') + '" onclick="vidAlternarFoto(\'' + a.itemId + '\',' + i + ')"><img src="' + esc(u) + '" loading="lazy">' + (n >= 0 ? '<b>' + (n + 1) + '</b>' : '') + '</span>'; }).join('') + '</div>' +
+    (vz.ia ? '<div class="row"><button class="secondary" id="vidIaBtn" onclick="roteiroIa(\'' + a.itemId + '\')">✨ Escrever roteiro com IA</button><span class="muted">Preenche o título, os benefícios e as falas a partir do anúncio. Você revisa antes de gerar.</span></div>' : '') +
     '<div class="muted">Título (curto; aparece na abertura e no final):</div>' +
-    '<input class="txt" id="vidTitulo" maxlength="80" value="' + esc(base.titulo || '') + '" oninput="vidConferir()">' +
+    '<div class="vid-par"><input class="txt" id="vidTitulo" maxlength="80" value="' + esc(base.titulo || '') + '" oninput="vidConferir()">' + campoFala('vid-fala-abre', 'Fala de abertura (opcional)', fl[0]) + '</div>' +
     '<div class="muted">Benefícios, um por cena. Curtos (até uns 45 caracteres). Os sugeridos vêm da descrição e da ficha técnica:</div>' + bens +
+    '<div class="vid-par"><span class="muted" style="align-self:center">Final</span>' + campoFala('vid-fala-fim', 'Fala do final, ex.: Veja todos os detalhes no anúncio.', fl.length >= 2 ? fl[fl.length - 1] : '') + '</div>' + blocoVoz +
     '<div class="row"><label class="muted">Música de fundo <select class="mini" id="vidTrilha">' + [['animada', 'Animada'], ['suave', 'Suave'], ['moderna', 'Moderna'], ['nenhuma', 'Sem música']].map(o => '<option value="' + o[0] + '"' + ((base.trilha || 'animada') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label><button class="secondary" onclick="ouvirTrilha()">▶ Ouvir</button><span class="muted">Feita para a MCS, sem direito autoral de terceiros.</span></div>' +
     '<label class="muted"><input type="checkbox" id="vidPreco"' + (base.comPreco ? ' checked' : '') + ' onchange="vidConferir()"> Mostrar o preço no final (só para Shopee e redes; o ML recusa)</label>' +
     '<div class="vid-aviso" id="vidAviso"></div>' +
@@ -1907,7 +1922,8 @@ function painelDoVideo(a) {
   const v = a.video;
   return '<div class="vid-editor"><video class="vid-player" id="vidPlayer" controls playsinline loop></video><div class="campos">' +
     '<div><b>' + esc(v.titulo) + '</b></div>' + (v.beneficios.length ? '<div class="muted">' + v.beneficios.map(esc).join(' · ') + '</div>' : '') +
-    '<div class="muted">' + (v.duracao ? v.duracao.toFixed(1).replace('.', ',') + ' s' : '') + (v.bytes ? ' · ' + (v.bytes / 1048576).toFixed(1).replace('.', ',') + ' MB' : '') + (v.geradoEm ? ' · gerado em ' + fmtHora(v.geradoEm) : '') + (v.comPreco ? ' · <span class="vid-aviso">com preço (não use no ML)</span>' : '') + '</div>' +
+    '<div class="muted">' + (v.duracao ? v.duracao.toFixed(1).replace('.', ',') + ' s' : '') + (v.bytes ? ' · ' + (v.bytes / 1048576).toFixed(1).replace('.', ',') + ' MB' : '') + (v.geradoEm ? ' · gerado em ' + fmtHora(v.geradoEm) : '') + (v.comPreco ? ' · <span class="vid-aviso">com preço (não use no ML)</span>' : '') + (v.falas && v.falas.some(Boolean) && !v.avisoVoz ? ' · com narração' : '') + '</div>' +
+    (v.avisoVoz ? '<div class="vid-aviso">' + esc(v.avisoVoz) + '</div>' : '') +
     '<div class="row"><button onclick="baixarVideo(\'' + a.itemId + '\')">Baixar MP4</button>' +
     (s === 'pronto' ? '<button class="secondary" onclick="situacaoVideo(\'' + a.itemId + '\',\'aprovado\')">Aprovar</button>' : '') +
     '<button class="secondary" onclick="refazerVideo(\'' + a.itemId + '\')">Editar e refazer</button></div>' +
@@ -1928,7 +1944,7 @@ async function refazerVideo(itemId) {
 function vidConferir() {
   const av = document.getElementById('vidAviso'); const tit = document.getElementById('vidTitulo');
   if (!av || !tit) return;
-  const textos = [tit.value].concat([...document.querySelectorAll('.vid-ben')].map(i => i.value));
+  const textos = [tit.value].concat([...document.querySelectorAll('.vid-ben, .vid-fala')].map(i => i.value));
   const ruins = textos.filter(t => t && VID_PROIBIDO.test(t));
   const longos = [...document.querySelectorAll('.vid-ben')].filter(i => i.value.length > 48).length;
   const msgs = [];
@@ -1941,9 +1957,13 @@ function vidConferir() {
 async function gerarVideo(itemId) {
   const titulo = document.getElementById('vidTitulo').value.trim();
   if (!titulo) { alertaVid('Falta o título.'); return; }
-  const beneficios = [...document.querySelectorAll('.vid-ben')].map(i => i.value.trim()).filter(Boolean);
+  // benefício e fala andam juntos: cena sem benefício some com a fala dela
+  const pares = [...document.querySelectorAll('.vid-ben')].map((inp, k) => ({ b: inp.value.trim(), f: (document.querySelectorAll('.vid-fala-ben')[k] || {}).value || '' })).filter(x => x.b);
+  const beneficios = pares.map(x => x.b);
+  const falas = [document.querySelector('.vid-fala-abre').value.trim(), ...pares.map(x => x.f.trim()), document.querySelector('.vid-fala-fim').value.trim()];
+  const sel = document.getElementById('vidVozSel');
   try {
-    await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/gerar', { titulo, beneficios, comPreco: document.getElementById('vidPreco').checked, fotos: vidFotos[itemId] || [], trilha: document.getElementById('vidTrilha').value });
+    await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/gerar', { titulo, beneficios, comPreco: document.getElementById('vidPreco').checked, fotos: vidFotos[itemId] || [], trilha: document.getElementById('vidTrilha').value, falas: falas.some(Boolean) ? falas : [], voz: sel ? sel.value : undefined });
     if (vidAudio) vidAudio.pause();
     delete vidFotos[itemId];
     delete vidRefazer[itemId];
@@ -1976,6 +1996,33 @@ async function ouvirTrilha() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     vidAudio = new Audio(URL.createObjectURL(await res.blob())); vidAudio.play();
   } catch (e) { alertaVid('Não consegui tocar a trilha: ' + e.message); }
+}
+/** v79: a IA lê o anúncio e preenche título, benefícios e falas (nada é gerado ainda). */
+async function roteiroIa(itemId) {
+  const btn = document.getElementById('vidIaBtn'); if (btn) { btn.disabled = true; btn.textContent = 'Escrevendo…'; }
+  try {
+    const r = await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/roteiro');
+    if (vidAberto !== itemId || !document.getElementById('vidTitulo')) return;
+    document.getElementById('vidTitulo').value = r.titulo || '';
+    document.querySelector('.vid-fala-abre').value = r.falaAbertura || '';
+    document.querySelectorAll('.vid-ben').forEach((inp, k) => { inp.value = (r.cenas[k] || {}).texto || ''; });
+    document.querySelectorAll('.vid-fala-ben').forEach((inp, k) => { inp.value = (r.cenas[k] || {}).fala || ''; });
+    document.querySelector('.vid-fala-fim').value = r.falaFinal || '';
+    vidConferir();
+  } catch (e) { alertaVid('A IA não conseguiu escrever o roteiro: ' + e.message); }
+  finally { const b = document.getElementById('vidIaBtn'); if (b) { b.disabled = false; b.textContent = '✨ Escrever roteiro com IA'; } }
+}
+async function ouvirVoz() {
+  if (vidAudio && !vidAudio.paused) { vidAudio.pause(); return; }
+  const sel = document.getElementById('vidVozSel'); if (!sel) return;
+  const btn = document.getElementById('vidVozBtn'); if (btn) btn.textContent = 'Gerando…';
+  try {
+    const headers = {}; if (apiKey()) headers['x-api-key'] = apiKey();
+    const res = await fetch('/api/videos-voz/amostra?voz=' + encodeURIComponent(sel.value), { headers });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.mensagem || ('HTTP ' + res.status)); }
+    vidAudio = new Audio(URL.createObjectURL(await res.blob())); vidAudio.play();
+  } catch (e) { alertaVid('Não consegui tocar a voz: ' + e.message); }
+  finally { const b = document.getElementById('vidVozBtn'); if (b) b.textContent = '▶ Ouvir voz'; }
 }
 function alertaVid(m) { const av = document.getElementById('vidAviso'); if (av) av.textContent = m; }
 
