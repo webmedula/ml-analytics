@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alinharFalas, iniciosDasCenas, trechosDaLegenda, trilhaValida, fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
+import { falasSugeridas, paraFalar, alinharFalas, iniciosDasCenas, trechosDaLegenda, trilhaValida, fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
 
 describe('textos do video', () => {
   it('corta sem partir palavra', () => {
@@ -171,5 +171,25 @@ describe('v79: narracao e legenda', () => {
     for (let i = 1; i < t.length; i++) expect(t[i].de).toBeCloseTo(t[i - 1].ate, 2);
     expect(t[0].de).toBe(0.35);
     expect(t.at(-1)!.ate).toBeCloseTo(0.35 + 5 + 0.35, 1);
+  });
+});
+
+describe('v80: falas sugeridas e leitura do locutor', () => {
+  it('sugere abertura, uma fala por beneficio e o fecho', () => {
+    expect(falasSugeridas('Lanterna de cabeça', ['Recarregável por USB', 'Resiste à chuva!'])).toEqual(['Lanterna de cabeça.', 'Recarregável por USB.', 'Resiste à chuva!', 'Veja todos os detalhes no anúncio.']);
+    expect(alinharFalas(falasSugeridas('X', ['a', 'b']), 2)).toHaveLength(4);
+  });
+  it('le unidades e abreviacoes por extenso', () => {
+    expect(paraFalar('Alcance de 200 m')).toBe('Alcance de 200 metros');
+    expect(paraFalar('Tapete 60x60 cm')).toBe('Tapete 60 por 60 centímetros');
+    expect(paraFalar('Kit c/ 2 un')).toBe('Kit com 2 unidades');
+    expect(paraFalar('Material: Alumínio')).toBe('Material, Alumínio');
+    expect(paraFalar('Bateria 1200mAh')).toBe('Bateria 1200 miliamperes-hora');
+    expect(paraFalar('Cabo de 1 m')).toBe('Cabo de 1 metro');
+    expect(paraFalar('Fita 5m + fonte 12V')).toBe('Fita 5 metros mais fonte 12 volts');
+  });
+  it('nao mexe em palavra comum nem em modelo', () => {
+    expect(paraFalar('3 modos de luz')).toBe('3 modos de luz');
+    expect(paraFalar('Lâmpada H4 com 2 lados')).toBe('Lâmpada H4 com 2 lados');
   });
 });

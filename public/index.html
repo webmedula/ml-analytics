@@ -1889,20 +1889,21 @@ function editorDoVideo(a, refazendo) {
   if (!vidFotos[a.itemId]) vidFotos[a.itemId] = (refazendo && a.video && a.video.fotos && a.video.fotos.length ? a.video.fotos.filter(u => (f.fotos || []).includes(u)) : (f.fotos || []).slice(0, 5));
   const esc_ = vidFotos[a.itemId];
   // v79: falas do locutor. Guardadas como [abertura, uma por benefício, final].
-  const fl = base.falas || [];
+  // v80: sem fala escrita, o locutor já vem com o título, os benefícios e um fecho. Quem não quer narração limpa.
+  const fl = base.falas && base.falas.some(Boolean) ? base.falas : vidFalasPadrao(base.titulo, (base.beneficios || []).slice(0, 4));
   const falaDe = i => fl.length >= 2 && i + 1 < fl.length - 1 ? fl[i + 1] : '';
   const vz = vidVoz || {};
   const campoFala = (cls, rotulo, valor) => '<input class="txt vid-fala ' + cls + '" maxlength="160" placeholder="🎙 ' + rotulo + '" value="' + esc(valor || '') + '" oninput="vidConferir()">';
-  const bens = [0, 1, 2, 3].map(i => '<div class="vid-par"><input class="txt vid-ben" maxlength="60" placeholder="Benefício ' + (i + 1) + ' (opcional)" value="' + esc(base.beneficios[i] || '') + '" oninput="vidConferir()">' + campoFala('vid-fala-ben', 'O que o locutor diz nesta cena (opcional)', falaDe(i)) + '</div>').join('');
+  const bens = [0, 1, 2, 3].map(i => '<div class="vid-par"><input class="txt vid-ben" maxlength="60" placeholder="Benefício ' + (i + 1) + ' (opcional)" value="' + esc(base.beneficios[i] || '') + '" onfocus="this.dataset.antes=this.value" oninput="vidAcompanhar(this,' + i + ');vidConferir()">' + campoFala('vid-fala-ben', 'O que o locutor diz nesta cena (opcional)', falaDe(i)) + '</div>').join('');
   const blocoVoz = vz.provedor
-    ? '<div class="row"><label class="muted">Voz do locutor <select class="mini" id="vidVozSel" style="max-width:240px">' + (vz.vozes || []).map(o => '<option value="' + esc(o.id) + '"' + ((base.voz || vz.padrao || '') === o.id ? ' selected' : '') + '>' + esc(o.nome) + '</option>').join('') + '</select></label>' + '<button class="secondary" id="vidVozBtn" onclick="ouvirVoz()">▶ Ouvir voz</button>' + '<span class="muted">A legenda acompanha a fala. Deixe as falas vazias para um vídeo sem narração.</span></div>' + (vz.erro ? '<div class="vid-aviso">Não consegui listar as vozes: ' + esc(vz.erro) + '</div>' : '')
+    ? '<div class="row"><label class="muted">Voz do locutor <select class="mini" id="vidVozSel" style="max-width:240px">' + (vz.vozes || []).map(o => '<option value="' + esc(o.id) + '"' + ((base.voz || vz.padrao || '') === o.id ? ' selected' : '') + '>' + esc(o.nome) + '</option>').join('') + '</select></label>' + '<button class="secondary" id="vidVozBtn" onclick="ouvirVoz()">▶ Ouvir voz</button>' + '<span class="muted">A legenda acompanha a fala. As falas já vêm sugeridas; mude à vontade.</span><a href="#" class="muted" onclick="vidLimparFalas();return false">tirar a narração</a></div>' + (vz.erro ? '<div class="vid-aviso">Não consegui listar as vozes: ' + esc(vz.erro) + '</div>' : '')
     : '<div class="muted">🎙 Narração: ainda falta ligar o serviço de voz neste servidor. Enquanto isso as falas ficam guardadas, mas o vídeo sai sem voz.</div>';
   return '<div class="vid-editor"><div class="campos">' +
     '<div class="muted">Fotos do vídeo: clique para tirar ou pôr. O número é a ordem; a 1 abre e fecha o vídeo, as outras acompanham os benefícios. Até 5.</div>' +
     '<div class="vid-fotos">' + (f.fotos || []).map((u, i) => { const n = esc_.indexOf(u); return '<span class="vid-foto' + (n >= 0 ? ' on' : '') + '" onclick="vidAlternarFoto(\'' + a.itemId + '\',' + i + ')"><img src="' + esc(u) + '" loading="lazy">' + (n >= 0 ? '<b>' + (n + 1) + '</b>' : '') + '</span>'; }).join('') + '</div>' +
     (vz.ia ? '<div class="row"><button class="secondary" id="vidIaBtn" onclick="roteiroIa(\'' + a.itemId + '\')">✨ Escrever roteiro com IA</button><span class="muted">Preenche o título, os benefícios e as falas a partir do anúncio. Você revisa antes de gerar.</span></div>' : '') +
     '<div class="muted">Título (curto; aparece na abertura e no final):</div>' +
-    '<div class="vid-par"><input class="txt" id="vidTitulo" maxlength="80" value="' + esc(base.titulo || '') + '" oninput="vidConferir()">' + campoFala('vid-fala-abre', 'Fala de abertura (opcional)', fl[0]) + '</div>' +
+    '<div class="vid-par"><input class="txt" id="vidTitulo" maxlength="80" value="' + esc(base.titulo || '') + '" onfocus="this.dataset.antes=this.value" oninput="vidAcompanhar(this,-1);vidConferir()">' + campoFala('vid-fala-abre', 'Fala de abertura (opcional)', fl[0]) + '</div>' +
     '<div class="muted">Benefícios, um por cena. Curtos (até uns 45 caracteres). Os sugeridos vêm da descrição e da ficha técnica:</div>' + bens +
     '<div class="vid-par"><span class="muted" style="align-self:center">Final</span>' + campoFala('vid-fala-fim', 'Fala do final, ex.: Veja todos os detalhes no anúncio.', fl.length >= 2 ? fl[fl.length - 1] : '') + '</div>' + blocoVoz +
     '<div class="row"><label class="muted">Música de fundo <select class="mini" id="vidTrilha">' + [['animada', 'Animada'], ['suave', 'Suave'], ['moderna', 'Moderna'], ['nenhuma', 'Sem música']].map(o => '<option value="' + o[0] + '"' + ((base.trilha || 'animada') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label><button class="secondary" onclick="ouvirTrilha()">▶ Ouvir</button><span class="muted">Feita para a MCS, sem direito autoral de terceiros.</span></div>' +
@@ -1913,6 +1914,18 @@ function editorDoVideo(a, refazendo) {
     (f.permalink ? '<a href="' + esc(f.permalink) + '" target="_blank" class="muted">ver anúncio</a>' : '') + '</div>' +
     '</div></div>';
 }
+
+/** v80: fala padrão = o próprio texto da cena, com ponto final. */
+function vidFalaDe(t) { t = String(t || '').replace(/\s+/g, ' ').trim(); return !t || /[.!?]$/.test(t) ? t : t + '.'; }
+function vidFalasPadrao(titulo, beneficios) { return [vidFalaDe(titulo)].concat(beneficios.map(vidFalaDe), ['Veja todos os detalhes no anúncio.']); }
+/** Enquanto a fala for a sugerida (igual ao texto de antes) ou estiver vazia com o texto vazio, ela acompanha o que você digita. */
+function vidAcompanhar(inp, i) {
+  const fala = i < 0 ? document.querySelector('.vid-fala-abre') : document.querySelectorAll('.vid-fala-ben')[i];
+  const antes = inp.dataset.antes || '';
+  if (fala && fala.value.trim() === vidFalaDe(antes)) fala.value = vidFalaDe(inp.value);
+  inp.dataset.antes = inp.value;
+}
+function vidLimparFalas() { document.querySelectorAll('.vid-fala').forEach(i => { i.value = ''; }); vidConferir(); }
 
 function painelDoVideo(a) {
   const s = a.video && a.video.situacao;
