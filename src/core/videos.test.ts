@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
+import { trilhaValida, fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
 
 describe('textos do video', () => {
   it('corta sem partir palavra', () => {
@@ -115,5 +115,23 @@ describe('v77: frases e titulo', () => {
     expect(tituloCurto('Fita Led 5m Ultra Rgb + Fonte + Controle 127 220v Bivolt', 56)).toBe('Fita Led 5m Ultra Rgb + Fonte + Controle');
     expect(tituloCurto('Lanterna Tática Recarregável Led Super Potente Com Zoom', 40)).toBe('Lanterna Tática Recarregável Led Super');
     expect(tituloCurto('Lanterna', 40)).toBe('Lanterna');
+  });
+});
+
+describe('v78: trilha e atributos sem apelo', () => {
+  it('trilha desconhecida cai na padrao; "nenhuma" e respeitada', () => {
+    expect(trilhaValida('suave')).toBe('suave');
+    expect(trilhaValida('nenhuma')).toBe('nenhuma');
+    expect(trilhaValida('../../etc/passwd')).toBe('animada');
+    expect(trilhaValida(undefined)).toBe('animada');
+  });
+
+  it('nao sugere atributo interno do ML', () => {
+    expect(extrairBeneficios('', [
+      { id: 'X1', name: 'Tipo da embalagem do vendor', value_name: 'Sem embalagem' },
+      { id: 'X2', name: 'Origem do dado do pacote de fábrica', value_name: 'Seller' },
+      { id: 'X3', name: 'Características do produto', value_name: 'Sem validade' },
+      { id: 'X4', name: 'Tensão', value_name: '12V/24V' },
+    ])).toEqual(['Tensão: 12V/24V']);
   });
 });

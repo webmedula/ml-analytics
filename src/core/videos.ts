@@ -39,6 +39,15 @@ const TRANSICAO = 0.45;
 /** Caminho do ffmpeg; FFMPEG_PATH troca o binario (teste com outra versao). */
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const LARANJA = '0xff5a1f';
+/** v78: final em fundo escuro (o logo e laranja; em fundo laranja ele precisava de caixa branca). */
+const FUNDO_FINAL = '0x17181c';
+
+/** v78: trilhas proprias (scripts/gerar-trilhas.py), sem direito autoral de terceiros. */
+export const TRILHAS = ['animada', 'suave', 'moderna'] as const;
+export type Trilha = (typeof TRILHAS)[number] | 'nenhuma';
+export function trilhaValida(t: unknown): Trilha {
+  return (TRILHAS as readonly string[]).includes(String(t)) ? (t as Trilha) : t === 'nenhuma' ? 'nenhuma' : 'animada';
+}
 
 // ------------------------------------------------------------------ textos (puros)
 
@@ -110,6 +119,8 @@ function quebrarGuloso(texto: string, max: number, maxLinhas: number): string[] 
   return linhas;
 }
 
+/** v78: atributos internos do ML que nao dizem nada ao cliente ("Tipo da embalagem do vendor", "Origem do dado..."). */
+const ATRIBUTO_SEM_APELO = /embalagem|pacote|origem|dado|vendor|vendedor|validade|fabricante|c[oó]digo|sku|gtin|ean|ncm|fiscal|garantia|condi[cç][aã]o|caracter[ií]sticas do produto|registro|anvisa|inmetro|homologa|cat[aá]logo|n[uú]mero de pe[cç]a|part number|oem|marca|modelo|linha|unidades por|formato de venda|tipo de an[uú]ncio/i;
 const ATRIBUTOS_IGNORADOS = new Set([
   'GTIN', 'SELLER_SKU', 'ITEM_CONDITION', 'BRAND', 'MODEL', 'LINE', 'MPN', 'ALPHANUMERIC_MODEL', 'PACKAGE_HEIGHT', 'PACKAGE_WIDTH',
   'PACKAGE_LENGTH', 'PACKAGE_WEIGHT', 'SHIPMENT_PACKING', 'HAZMAT_TRANSPORTABILITY', 'EXCLUSIVE_CHANNEL', 'EMPTY_GTIN_REASON',
@@ -146,6 +157,7 @@ export function extrairBeneficios(descricao: string, atributos: Array<{ id?: str
   for (const a of atributos) {
     if (out.length >= max) break;
     if (!a?.name || !a.value_name || ATRIBUTOS_IGNORADOS.has(String(a.id || ''))) continue;
+    if (ATRIBUTO_SEM_APELO.test(a.name) || /^sem\s/i.test(a.value_name)) continue;
     const frase = fraseDoAtributo(a.name, a.value_name);
     if (frase) add(frase);
   }
@@ -221,6 +233,8 @@ export interface PedidoDeVideo {
   /** Preco no final. Desligado por padrao: o clip do ML recusa preco. Para Shopee e redes pode ligar. */
   preco?: number | null;
   comPreco?: boolean;
+  /** v78: trilha de fundo; padrao 'animada' */
+  trilha?: Trilha;
 }
 
 /** Monta as cenas. Garante 12 a 20 s (o ML aceita 10 a 60). */
@@ -271,6 +285,16 @@ function drawtext(a: Arquivos, linha: string, o: { fonte: string; tamanho: numbe
     `:x=(w-text_w)/2:y=${o.y}+24*(1-${ent}):alpha=${ent}`;
 }
 
+/**
+ * v78: logo vazado (sem caixa branca). Para ler em fundo claro e escuro, vai com uma sombra escura
+ * difusa atras: a mesma forma do logo, em preto, borrada. A saida tem 40 px de folga em cada lado.
+ */
+function logoVazado(entrada: string, saida: string, largura: number, sombra: number): string {
+  return `[${entrada}]scale=${largura}:-1,pad=iw+80:ih+80:40:40:color=black@0,split=2[${saida}a][${saida}b];` +
+    `[${saida}a]colorchannelmixer=rr=0:rg=0:rb=0:gr=0:gg=0:gb=0:br=0:bg=0:bb=0:aa=${sombra},boxblur=14:2[${saida}s];` +
+    `[${saida}s][${saida}b]overlay=format=auto[${saida}]`;
+}
+
 /** Bloco de linhas empilhadas, centralizado verticalmente em `centroY`. */
 function blocoDeTexto(a: Arquivos, linhas: string[], o: { fonte: string; tamanho: number; centroY: number; cor: string; caixa: string; inicio: number }): string[] {
   const passo = Math.round(o.tamanho * 1.62);
@@ -305,14 +329,14 @@ export function montarFiltro(cenas: Cena[], a: Arquivos): { filtro: string; entr
       // final: fundo laranja, logo, a foto principal num cartao, o nome do produto e o convite
       const FOTO = 760;
       partes.push(`[${idxCor}:v]trim=duration=${c.duracao},setpts=PTS-STARTPTS[fd${i}]`);
-      partes.push(`[lg${i}]scale=560:-1,pad=iw+56:ih+36:28:18:white[lgf${i}]`);
+      partes.push(logoVazado(`lg${i}`, `lgf${i}`, 620, 0.35));
       partes.push(`[${k}:v]format=rgb24,scale=${FOTO}:${FOTO}:force_original_aspect_ratio=decrease,pad=${FOTO + 40}:${FOTO + 40}:(ow-iw)/2:(oh-ih)/2:white,` +
         `scale=${(FOTO + 40) * 2}:${(FOTO + 40) * 2},zoompan=z='1+0.06*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${FOTO + 40}x${FOTO + 40}:fps=${FPS}[ff${i}]`);
-      let cadeia = `[fd${i}][lgf${i}]overlay=x=(W-w)/2:y=150:shortest=1[fl${i}];[fl${i}][ff${i}]overlay=x=(W-w)/2:y=420:shortest=1`;
-      const textos = blocoDeTexto(a, c.linhas, { fonte: a.fonteTitulo, tamanho: 60, centroY: 1345, cor: 'white', caixa: `${LARANJA}@0`, inicio: 0.3 });
+      let cadeia = `[fd${i}][lgf${i}]overlay=x=(W-w)/2:y=120:shortest=1[fl${i}];[fl${i}][ff${i}]overlay=x=(W-w)/2:y=420:shortest=1`;
+      const textos = blocoDeTexto(a, c.linhas, { fonte: a.fonteTitulo, tamanho: 60, centroY: 1345, cor: 'white', caixa: `${FUNDO_FINAL}@0`, inicio: 0.3 });
       textos.push(c.preco
         ? drawtext(a, c.preco, { fonte: a.fonteTitulo, tamanho: 92, y: 1480, cor: '0x1d1d1f', caixa: 'white', inicio: 0.7 })
-        : drawtext(a, 'Veja mais no anúncio', { fonte: a.fonteTexto, tamanho: 48, y: 1500, cor: '0x1d1d1f', caixa: 'white', inicio: 0.7 }));
+        : drawtext(a, 'Veja mais no anúncio', { fonte: a.fonteTexto, tamanho: 48, y: 1500, cor: 'white', caixa: LARANJA, inicio: 0.7 }));
       cadeia += ',' + textos.join(',');
       partes.push(`${cadeia},trim=duration=${c.duracao},fps=${FPS},format=yuv420p,setsar=1[c${i}]`);
       return;
@@ -324,8 +348,8 @@ export function montarFiltro(cenas: Cena[], a: Arquivos): { filtro: string; entr
     // cartao: foto inteira num quadrado branco, com zoom lento (zoompan em 3x para nao tremer)
     partes.push(`[fs${i}]scale=${CARTAO}:${CARTAO}:force_original_aspect_ratio=decrease,pad=${CARTAO}:${CARTAO}:(ow-iw)/2:(oh-ih)/2:white,` +
       `scale=${CARTAO * 3}:${CARTAO * 3},zoompan=z='${z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${CARTAO}x${CARTAO}:fps=${FPS}[fz${i}]`);
-    partes.push(`[lg${i}]scale=260:-1,pad=iw+32:ih+20:16:10:white[lgs${i}]`);
-    let cadeia = `[bg${i}][fz${i}]overlay=x=(W-w)/2:y=${CARTAO_Y}:shortest=1[cf${i}];[cf${i}][lgs${i}]overlay=x=(W-w)/2:y=44`;
+    partes.push(logoVazado(`lg${i}`, `lgs${i}`, 320, 0.6));
+    let cadeia = `[bg${i}][fz${i}]overlay=x=(W-w)/2:y=${CARTAO_Y}:shortest=1[cf${i}];[cf${i}][lgs${i}]overlay=x=(W-w)/2:y=22`;
     const textos = c.tipo === 'abertura'
       ? blocoDeTexto(a, c.linhas, { fonte: a.fonteTitulo, tamanho: 62, centroY: TEXTO_Y, cor: 'white', caixa: LARANJA, inicio: 0.3 })
       : blocoDeTexto(a, c.linhas, { fonte: a.fonteTexto, tamanho: 60, centroY: TEXTO_Y, cor: '0x1d1d1f', caixa: 'white', inicio: 0.25 });
@@ -394,6 +418,7 @@ export interface RegistroDeVideo {
   titulo: string;
   beneficios: string[];
   comPreco: boolean;
+  trilha?: Trilha;
   /** v77: fotos escolhidas na aba (enderecos do proprio anuncio), na ordem; vazio = as primeiras */
   fotos?: string[];
   duracao?: number;
@@ -497,14 +522,22 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
     const args = ['-hide_banner', '-y'];
     for (const e of entradasDeFoto) args.push('-loop', '1', '-framerate', String(FPS), '-t', String(e.duracao), '-i', e.arquivo);
     args.push('-loop', '1', '-framerate', String(FPS), '-t', String(total), '-i', arquivos.logo);
-    args.push('-f', 'lavfi', '-i', `color=c=${LARANJA}:s=${LARGURA}x${ALTURA}:r=${FPS}:d=${final?.duracao ?? 3}`);
-    args.push('-f', 'lavfi', '-t', String(total), '-i', 'anullsrc=r=44100:cl=stereo');
+    args.push('-f', 'lavfi', '-i', `color=c=${FUNDO_FINAL}:s=${LARGURA}x${ALTURA}:r=${FPS}:d=${final?.duracao ?? 3}`);
+    const trilha = trilhaValida(pedido.trilha);
+    const arquivoTrilha = path.join(raiz, 'assets', 'trilhas', `${trilha}.m4a`);
+    const comTrilha = trilha !== 'nenhuma' && fs.existsSync(arquivoTrilha);
+    if (comTrilha) args.push('-i', arquivoTrilha);
+    else args.push('-f', 'lavfi', '-t', String(total), '-i', 'anullsrc=r=44100:cl=stereo');
     const idxAudio = entradasDeFoto.length + 2;
     // v76: o filtro vai direto no argumento. `-filter_complex_script` saiu do ffmpeg 8 (o do Alpine em
     // producao), e `-/filter_complex` nao existe no 6; o argumento direto funciona em todos.
-    args.push('-filter_complex', filtro, '-map', '[v]', '-map', `${idxAudio}:a`,
+    // trilha: volume de fundo, entrada curta e saida suave no fim do video
+    const filtroAudio = comTrilha
+      ? `;[${idxAudio}:a]atrim=duration=${total},volume=0.7,afade=t=in:st=0:d=0.3,afade=t=out:st=${Math.max(0, total - 1.6).toFixed(2)}:d=1.6[a]`
+      : `;[${idxAudio}:a]anull[a]`;
+    args.push('-filter_complex', filtro + filtroAudio, '-map', '[v]', '-map', '[a]',
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', String(FPS),
-      '-c:a', 'aac', '-b:a', '64k', '-t', String(total), '-movflags', '+faststart', saida);
+      '-c:a', 'aac', '-b:a', '128k', '-t', String(total), '-movflags', '+faststart', saida);
     const r = await rodar(FFMPEG, args, 4 * 60 * 1000);
     if (r.codigo !== 0) {
       logger.warn(`[videos] ffmpeg falhou: ${r.saida.slice(-1500)}`);
@@ -519,14 +552,14 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
 let fila: Promise<void> = Promise.resolve();
 
 /** Coloca o video na fila (um por vez) e devolve o registro com situacao "gerando". */
-export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios: string[]; comPreco?: boolean; fotos?: string[] }): RegistroDeVideo {
+export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios: string[]; comPreco?: boolean; fotos?: string[]; trilha?: string }): RegistroDeVideo {
   const titulo = String(pedido.titulo || '').trim();
   if (!titulo) throw new Error('Falta o titulo.');
   const beneficios = (pedido.beneficios || []).map((b) => cortar(String(b || ''), 60)).filter(Boolean).slice(0, 4);
   const anterior = lerEstado()[itemId];
   if (anterior?.situacao === 'gerando') return anterior;
   const fotos = (pedido.fotos || []).map(String).filter((u) => /^https:\/\//.test(u)).slice(0, 6);
-  const reg: RegistroDeVideo = { itemId, situacao: 'gerando', titulo, beneficios, comPreco: !!pedido.comPreco, ...(fotos.length ? { fotos } : {}) };
+  const reg: RegistroDeVideo = { itemId, situacao: 'gerando', titulo, beneficios, comPreco: !!pedido.comPreco, trilha: trilhaValida(pedido.trilha), ...(fotos.length ? { fotos } : {}) };
   gravarRegistro(reg);
   fila = fila.then(() => gerarAgora(itemId, reg)).catch(() => undefined);
   return reg;
@@ -546,7 +579,7 @@ async function gerarAgora(itemId: string, reg: RegistroDeVideo): Promise<void> {
     if (!locais.length) throw new Error('Nao consegui baixar as fotos do anuncio.');
     const saida = caminhoDoVideo(itemId);
     const temp = saida + '.tmp.mp4';
-    const { duracao } = await renderizarVideo(locais, { titulo: reg.titulo, beneficios: reg.beneficios, preco: ficha.preco, comPreco: reg.comPreco }, temp);
+    const { duracao } = await renderizarVideo(locais, { titulo: reg.titulo, beneficios: reg.beneficios, preco: ficha.preco, comPreco: reg.comPreco, trilha: reg.trilha }, temp);
     fs.renameSync(temp, saida);
     gravarRegistro({ ...reg, situacao: 'pronto', duracao, bytes: fs.statSync(saida).size, geradoEm: new Date().toISOString() });
   } catch (err: any) {
