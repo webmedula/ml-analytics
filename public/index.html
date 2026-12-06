@@ -287,7 +287,13 @@ let estoqueLimite = 5;
 let chart = null;
 let reposicao = null;    // resultado do /api/replenishment
 let historico = null;    // quantos dias de serie ja existem
-let aba = 'hoje';
+// a aba pode vir no endereço (ex.: analytics.mcs.ind.br/#custos, usado pelo menu lateral dos outros sistemas)
+function abaDoEndereco() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  return h && document.querySelector('.tab[data-aba="' + h.replace(/"/g, '') + '"]') ? h : null;
+}
+let aba = abaDoEndereco() || 'hoje';
+window.addEventListener('hashchange', () => { const h = abaDoEndereco(); if (h && h !== aba) setAba(h); });
 const seriesCache = {};  // itemId -> serie diaria, carregada sob demanda
 
 // Painel de recriação (ml-actions) — serviço separado, só ele escreve no Mercado Livre.
@@ -315,6 +321,7 @@ function fmtMoney(n) { return n == null ? '—' : 'R$ ' + Number(n).toFixed(2).r
 
 function setAba(nova) {
   aba = nova;
+  if (location.hash.slice(1) !== nova) history.replaceState(null, '', nova === 'hoje' ? location.pathname + location.search : '#' + nova);
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.aba === nova));
   document.getElementById('visaoPanel').style.display = nova === 'hoje' ? '' : 'none';
   document.getElementById('detailPanel').style.display = nova === 'hoje' ? '' : 'none';
