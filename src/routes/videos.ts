@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { FastifyInstance } from 'fastify';
-import { caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
+import path from 'node:path';
+import { TRILHAS, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 
 /**
@@ -35,13 +36,13 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/videos/:itemId/gerar', async (req, reply) => {
     const { itemId } = req.params as { itemId: string };
-    const b = (req.body || {}) as { titulo?: string; beneficios?: string[]; comPreco?: boolean; fotos?: string[] };
+    const b = (req.body || {}) as { titulo?: string; beneficios?: string[]; comPreco?: boolean; fotos?: string[]; trilha?: string };
     if (!getMlAuthStatus().authenticated) {
       reply.code(409);
       return { mensagem: 'Mercado Livre nao autorizado.' };
     }
     try {
-      return pedirVideo(itemId, { titulo: String(b.titulo || ''), beneficios: Array.isArray(b.beneficios) ? b.beneficios.map(String) : [], comPreco: !!b.comPreco, fotos: Array.isArray(b.fotos) ? b.fotos.map(String) : undefined });
+      return pedirVideo(itemId, { titulo: String(b.titulo || ''), beneficios: Array.isArray(b.beneficios) ? b.beneficios.map(String) : [], comPreco: !!b.comPreco, fotos: Array.isArray(b.fotos) ? b.fotos.map(String) : undefined, trilha: b.trilha });
     } catch (err: any) {
       reply.code(400);
       return { mensagem: err?.message || 'Pedido invalido' };
@@ -76,5 +77,16 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
       reply.code(400);
       return { mensagem: err?.message || 'Erro' };
     }
+  });
+
+  // v78: ouvir a trilha antes de gerar (arquivos proprios em assets/trilhas).
+  app.get('/api/videos-trilha/:nome', async (req, reply) => {
+    const { nome } = req.params as { nome: string };
+    if (!(TRILHAS as readonly string[]).includes(nome)) {
+      reply.code(404);
+      return { mensagem: 'Trilha desconhecida.' };
+    }
+    reply.header('Content-Type', 'audio/mp4');
+    return reply.send(fs.createReadStream(path.join(__dirname, '..', '..', 'assets', 'trilhas', `${nome}.m4a`)));
   });
 }

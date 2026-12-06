@@ -248,7 +248,7 @@
         <button class="secondary" onclick="carregarVideos()">Atualizar</button>
       </div>
     </div>
-    <div class="insight" style="margin-top:12px">Vídeo vertical de 12 a 20 segundos feito das fotos do anúncio: título, até 4 benefícios e o logo. Você revisa o texto, gera, assiste e baixa. Sem preço: o Mercado Livre recusa clip com preço, promoção, frete ou contato. Marque "publicado" no dia em que subir, para a aba comparar a conversão antes e depois.</div>
+    <div class="insight" style="margin-top:12px">Vídeo vertical de 12 a 20 segundos feito das fotos do anúncio: título, até 4 benefícios, o logo e música de fundo. Você revisa o texto, gera, assiste e baixa. Sem preço: o Mercado Livre recusa clip com preço, promoção, frete ou contato. Marque "publicado" no dia em que subir, para a aba comparar a conversão antes e depois.</div>
     <div id="videosBody" style="margin-top:12px"><div class="muted">Carregando…</div></div>
   </section>
   <section class="panel aba-compras" style="display:none">
@@ -1883,6 +1883,7 @@ function editorDoVideo(a, refazendo) {
     '<div class="muted">Título (curto; aparece na abertura e no final):</div>' +
     '<input class="txt" id="vidTitulo" maxlength="80" value="' + esc(base.titulo || '') + '" oninput="vidConferir()">' +
     '<div class="muted">Benefícios, um por cena. Curtos (até uns 45 caracteres). Os sugeridos vêm da descrição e da ficha técnica:</div>' + bens +
+    '<div class="row"><label class="muted">Música de fundo <select class="mini" id="vidTrilha">' + [['animada', 'Animada'], ['suave', 'Suave'], ['moderna', 'Moderna'], ['nenhuma', 'Sem música']].map(o => '<option value="' + o[0] + '"' + ((base.trilha || 'animada') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label><button class="secondary" onclick="ouvirTrilha()">▶ Ouvir</button><span class="muted">Feita para a MCS, sem direito autoral de terceiros.</span></div>' +
     '<label class="muted"><input type="checkbox" id="vidPreco"' + (base.comPreco ? ' checked' : '') + ' onchange="vidConferir()"> Mostrar o preço no final (só para Shopee e redes; o ML recusa)</label>' +
     '<div class="vid-aviso" id="vidAviso"></div>' +
     '<div class="row"><button onclick="gerarVideo(\'' + a.itemId + '\')">Gerar vídeo</button>' +
@@ -1935,7 +1936,8 @@ async function gerarVideo(itemId) {
   if (!titulo) { alertaVid('Falta o título.'); return; }
   const beneficios = [...document.querySelectorAll('.vid-ben')].map(i => i.value.trim()).filter(Boolean);
   try {
-    await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/gerar', { titulo, beneficios, comPreco: document.getElementById('vidPreco').checked, fotos: vidFotos[itemId] || [] });
+    await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/gerar', { titulo, beneficios, comPreco: document.getElementById('vidPreco').checked, fotos: vidFotos[itemId] || [], trilha: document.getElementById('vidTrilha').value });
+    if (vidAudio) vidAudio.pause();
     delete vidFotos[itemId];
     delete vidRefazer[itemId];
     if (vidBlob[itemId]) { URL.revokeObjectURL(vidBlob[itemId].url); delete vidBlob[itemId]; }
@@ -1954,6 +1956,19 @@ function vidAlternarFoto(itemId, i) {
     const b = el.querySelector('b'); if (b) b.remove();
     if (pos >= 0) { const nb = document.createElement('b'); nb.textContent = pos + 1; el.appendChild(nb); }
   });
+}
+/** v78: toca a trilha escolhida (ou para, se já estiver tocando). */
+let vidAudio = null;
+async function ouvirTrilha() {
+  if (vidAudio && !vidAudio.paused) { vidAudio.pause(); return; }
+  const nome = document.getElementById('vidTrilha').value;
+  if (nome === 'nenhuma') return;
+  try {
+    const headers = {}; if (apiKey()) headers['x-api-key'] = apiKey();
+    const res = await fetch('/api/videos-trilha/' + nome, { headers });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    vidAudio = new Audio(URL.createObjectURL(await res.blob())); vidAudio.play();
+  } catch (e) { alertaVid('Não consegui tocar a trilha: ' + e.message); }
 }
 function alertaVid(m) { const av = document.getElementById('vidAviso'); if (av) av.textContent = m; }
 
