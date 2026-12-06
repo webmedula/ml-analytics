@@ -750,12 +750,30 @@ export async function renderizarVideo(fotos: string[], pedido: PedidoDeVideo, sa
 }
 
 let fila: Promise<void> = Promise.resolve();
+/** v82: videos que ESTE processo esta gerando ou tem na fila. */
+const emAndamento = new Set<string>();
+const INTERROMPIDO = 'A geração foi interrompida porque o servidor reiniciou (por exemplo, num deploy). Clique em "Gerar vídeo" de novo.';
+
+/**
+ * v82: a fila vive na memoria. Se o servidor reinicia no meio, o registro ficava "gerando" para sempre
+ * e nem dava para pedir de novo. Aqui, "gerando" que nao e deste processo vira erro com explicacao.
+ */
+export function soltarPresos(): number {
+  const e = lerEstado();
+  let n = 0;
+  for (const r of Object.values(e)) {
+    if (r.situacao === 'gerando' && !emAndamento.has(r.itemId)) { gravarRegistro({ ...r, situacao: 'erro', erro: INTERROMPIDO }); n++; }
+  }
+  if (n) logger.warn(`[videos] ${n} video(s) estavam presos em "gerando" e foram liberados.`);
+  return n;
+}
 
 /** Coloca o video na fila (um por vez) e devolve o registro com situacao "gerando". */
 export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios: string[]; comPreco?: boolean; fotos?: string[]; trilha?: string; falas?: string[]; voz?: string }): RegistroDeVideo {
   const titulo = String(pedido.titulo || '').trim();
   if (!titulo) throw new Error('Falta o titulo.');
   const beneficios = (pedido.beneficios || []).map((b) => cortar(String(b || ''), 60)).filter(Boolean).slice(0, 4);
+  soltarPresos();
   const anterior = lerEstado()[itemId];
   if (anterior?.situacao === 'gerando') return anterior;
   const fotos = (pedido.fotos || []).map(String).filter((u) => /^https:\/\//.test(u)).slice(0, 6);
@@ -767,8 +785,9 @@ export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios:
     ...(fotos.length ? { fotos } : {}),
     ...(comFala ? { falas, voz: String(pedido.voz || '').slice(0, 64) } : {}),
   };
+  emAndamento.add(itemId);
   gravarRegistro(reg);
-  fila = fila.then(() => gerarAgora(itemId, reg)).catch(() => undefined);
+  fila = fila.then(() => gerarAgora(itemId, reg)).catch(() => undefined).finally(() => { emAndamento.delete(itemId); });
   return reg;
 }
 
@@ -853,6 +872,7 @@ export function efeitoDoVideo(itemId: string, publicadoEm: string, hoje = hojeBr
 export function listarParaVideos(limite = 20, hoje = hojeBrasilia()): { anuncios: LinhaDeVideo[]; mlConectado: boolean; ffmpeg: boolean } {
   const ate = somarDias(hoje, -1);
   const de = somarDias(hoje, -30);
+  soltarPresos();
   const estado = lerEstado();
   const vendas = vendasPorAnuncioNoPeriodo(de, ate).sort((a, b) => b.unidades - a.unidades || b.bruto - a.bruto);
   const ids = new Set<string>();
