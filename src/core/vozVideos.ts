@@ -177,8 +177,10 @@ export function duracaoDoAudio(arquivo: string, ffmpeg = process.env.FFMPEG_PATH
     const p = spawn(ffmpeg, ['-hide_banner', '-i', arquivo, '-f', 'null', '-'], { stdio: ['ignore', 'ignore', 'pipe'] });
     let saida = '';
     p.stderr.on('data', (d) => { saida = (saida + d.toString()).slice(-8000); });
-    p.on('error', reject);
+    const timer = setTimeout(() => p.kill('SIGKILL'), 30000);
+    p.on('error', (e) => { clearTimeout(timer); reject(e); });
     p.on('close', () => {
+      clearTimeout(timer);
       const d = lerDuracao(saida);
       if (d == null) reject(new Error('Nao consegui medir a duracao do audio.'));
       else resolve(d);
