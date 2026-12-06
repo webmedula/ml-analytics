@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import { FastifyInstance } from 'fastify';
 import path from 'node:path';
-import { TRILHAS, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
+import { TRILHAS, lerAnuncioCompleto, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
+import { escreverRoteiro, iaConfigurada, listarVozes, provedorDeVoz, sintetizar, duracaoDoAudio } from '../core/vozVideos';
+import os from 'node:os';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 
 /**
@@ -36,13 +38,13 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
 
   app.post('/api/videos/:itemId/gerar', async (req, reply) => {
     const { itemId } = req.params as { itemId: string };
-    const b = (req.body || {}) as { titulo?: string; beneficios?: string[]; comPreco?: boolean; fotos?: string[]; trilha?: string };
+    const b = (req.body || {}) as { titulo?: string; beneficios?: string[]; comPreco?: boolean; fotos?: string[]; trilha?: string; falas?: string[]; voz?: string };
     if (!getMlAuthStatus().authenticated) {
       reply.code(409);
       return { mensagem: 'Mercado Livre nao autorizado.' };
     }
     try {
-      return pedirVideo(itemId, { titulo: String(b.titulo || ''), beneficios: Array.isArray(b.beneficios) ? b.beneficios.map(String) : [], comPreco: !!b.comPreco, fotos: Array.isArray(b.fotos) ? b.fotos.map(String) : undefined, trilha: b.trilha });
+      return pedirVideo(itemId, { titulo: String(b.titulo || ''), beneficios: Array.isArray(b.beneficios) ? b.beneficios.map(String) : [], comPreco: !!b.comPreco, fotos: Array.isArray(b.fotos) ? b.fotos.map(String) : undefined, trilha: b.trilha, falas: Array.isArray(b.falas) ? b.falas.map((f) => String(f ?? '')) : undefined, voz: b.voz ? String(b.voz) : undefined });
     } catch (err: any) {
       reply.code(400);
       return { mensagem: err?.message || 'Pedido invalido' };
@@ -88,5 +90,66 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
     }
     reply.header('Content-Type', 'audio/mp4');
     return reply.send(fs.createReadStream(path.join(__dirname, '..', '..', 'assets', 'trilhas', `${nome}.m4a`)));
+  });
+
+  // v79: narracao. O que esta disponivel (IA do roteiro, servico de voz e as vozes dele).
+  app.get('/api/videos-voz', async () => {
+    const provedor = provedorDeVoz();
+    let vozes: Awaited<ReturnType<typeof listarVozes>> = [];
+    let erro: string | undefined;
+    try { vozes = await listarVozes(); } catch (err: any) { erro = err?.message || String(err); }
+    return { ia: iaConfigurada(), provedor, vozes, padrao: (process.env.VOZ_PADRAO || '').trim() || null, erro };
+  });
+
+  // v79: amostra da voz escolhida (uma frase curta), para ouvir na aba antes de gerar.
+  app.get('/api/videos-voz/amostra', async (req, reply) => {
+    const { voz } = (req.query || {}) as { voz?: string };
+    const arq = path.join(os.tmpdir(), `amostra-voz-${Date.now()}.wav`);
+    try {
+      await sintetizar('Olá! Esta é a voz que vai narrar os vídeos da MCS Brasil.', voz, arq);
+      const buf = fs.readFileSync(arq);
+      reply.header('Content-Type', buf.subarray(0, 4).toString('latin1') === 'RIFF' ? 'audio/wav' : 'audio/mpeg');
+      reply.header('Cache-Control', 'no-store');
+      return reply.send(buf);
+    } catch (err: any) {
+      reply.code(502);
+      return { mensagem: err?.message || 'Nao consegui gerar a amostra.' };
+    } finally {
+      fs.rmSync(arq, { force: true });
+    }
+  });
+
+  // v79: a IA escreve titulo, textos de tela e falas a partir do anuncio. Nada e gerado: so preenche a aba.
+  app.post('/api/videos/:itemId/roteiro', async (req, reply) => {
+    if (!getMlAuthStatus().authenticated) {
+      reply.code(409);
+      return { mensagem: 'Mercado Livre nao autorizado.' };
+    }
+    try {
+      const a = await lerAnuncioCompleto((req.params as { itemId: string }).itemId);
+      return await escreverRoteiro(a.ficha, a.descricao, a.atributos);
+    } catch (err: any) {
+      reply.code(502);
+      return { mensagem: err?.message || 'Nao consegui escrever o roteiro.' };
+    }
+  });
+
+  // v79: teste do servico de voz (gera uma frase e mede). /debug/videos/voz?key=&voz=&texto=
+  app.get('/debug/videos/voz', async (req) => {
+    const q = (req.query || {}) as { voz?: string; texto?: string };
+    const out: any = { provedor: provedorDeVoz(), ia: iaConfigurada() };
+    try { out.vozes = await listarVozes(); } catch (err: any) { out.erroVozes = err?.message || String(err); }
+    if (!out.provedor) return out;
+    const arq = path.join(os.tmpdir(), `teste-voz-${Date.now()}.wav`);
+    try {
+      await sintetizar(String(q.texto || 'Teste de voz da MCS Brasil. Esta é a narração dos vídeos.').slice(0, 200), q.voz, arq);
+      out.bytes = fs.statSync(arq).size;
+      out.duracao = await duracaoDoAudio(arq);
+    } catch (err: any) {
+      out.erro = err?.message || String(err);
+    } finally {
+      fs.rmSync(arq, { force: true });
+    }
+    return out;
   });
 }
