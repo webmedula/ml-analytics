@@ -62,6 +62,42 @@ function falarComKokoroLocal(texto: string, voz: string, destino: string): Promi
   });
 }
 
+/**
+ * v83: vozes do Piper (outro projeto aberto), gravadas por brasileiros. Rodam no proprio servidor, ao lado
+ * do Kokoro. Os modelos (dataset CC0, uso comercial liberado) ficam em PIPER_DIR/vozes (padrao /opt/piper).
+ */
+const pastaPiper = () => env('PIPER_DIR') || '/opt/piper';
+const pythonPiper = () => env('PIPER_PYTHON') || path.join(pastaPiper(), 'venv', 'bin', 'python');
+const VOZES_PIPER: Array<Voz & { arquivo: string }> = [
+  { id: 'piper_faber', nome: 'Faber (masculina, brasileira)', arquivo: 'pt_BR-faber-medium.onnx' },
+  { id: 'piper_cadu', nome: 'Cadu (masculina, brasileira)', arquivo: 'pt_BR-cadu-medium.onnx' },
+  { id: 'piper_jeff', nome: 'Jeff (masculina, brasileira)', arquivo: 'pt_BR-jeff-medium.onnx' },
+];
+const modeloPiper = (arquivo: string) => path.join(pastaPiper(), 'vozes', arquivo);
+export function vozesPiper(): Voz[] {
+  if (!fs.existsSync(pythonPiper())) return [];
+  return VOZES_PIPER.filter((v) => fs.existsSync(modeloPiper(v.arquivo)) && fs.existsSync(modeloPiper(v.arquivo) + '.json')).map(({ id, nome }) => ({ id, nome }));
+}
+
+/** Uma fala pelo Piper embutido; o texto vai pela entrada padrao. */
+function falarComPiper(texto: string, voz: string, destino: string): Promise<void> {
+  const v = VOZES_PIPER.find((x) => x.id === voz);
+  if (!v) return Promise.reject(new Error('Voz do Piper desconhecida.'));
+  return new Promise((resolve, reject) => {
+    const p = spawn(pythonPiper(), ['-m', 'piper', '-m', modeloPiper(v.arquivo), '-f', destino], { stdio: ['pipe', 'ignore', 'pipe'] });
+    let erro = '';
+    p.stderr.on('data', (d) => { erro = (erro + d.toString()).slice(-2000); });
+    const timer = setTimeout(() => p.kill('SIGKILL'), 120000);
+    p.on('error', (e) => { clearTimeout(timer); reject(new Error(`Nao consegui iniciar o Piper: ${e.message}`)); });
+    p.on('close', (codigo) => {
+      clearTimeout(timer);
+      if (codigo === 0 && fs.existsSync(destino) && fs.statSync(destino).size > 1000) resolve();
+      else reject(new Error(`O Piper falhou: ${erro.trim().split('\n').slice(-1)[0] || `codigo ${codigo}`}`));
+    });
+    p.stdin.end(texto.replace(/\s+/g, ' ').trim() + '\n', 'utf-8');
+  });
+}
+
 export function provedorDeVoz(): ProvedorDeVoz | null {
   const pedido = env('VOZ_PROVEDOR').toLowerCase();
   if (pedido === 'kokoro' && temKokoro()) return 'kokoro';
@@ -90,7 +126,7 @@ export async function listarVozes(): Promise<Voz[]> {
   const p = provedorDeVoz();
   if (!p) return [];
   if (p === 'openai') return VOZES_OPENAI;
-  if (p === 'kokoro' && !urlKokoro()) return VOZES_KOKORO;
+  if (p === 'kokoro' && !urlKokoro()) return [...VOZES_KOKORO, ...vozesPiper()];
   if (p === 'kokoro') {
     // Pergunta ao servico quais vozes ele tem e fica so com as brasileiras; se nao responder, usa a lista conhecida.
     if (cacheVozes && Date.now() - cacheVozes.quando < 10 * 60 * 1000) return cacheVozes.vozes;
@@ -127,6 +163,7 @@ export async function sintetizar(texto: string, voz: string | undefined, destino
   if (!id) id = (await listarVozes())[0]?.id || '';
   if (!id || !/^[A-Za-z0-9_-]{2,64}$/.test(id)) throw new Error('Voz invalida ou nenhuma voz disponivel na conta.');
   if (p === 'kokoro' && !urlKokoro()) {
+    if (vozesPiper().some((v) => v.id === id)) { await falarComPiper(texto, id, destino); return; }
     if (!/^p[fm]_[a-z]+$/.test(id)) id = 'pf_dora';
     await falarComKokoroLocal(texto, id, destino);
     return;

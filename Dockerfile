@@ -27,6 +27,19 @@ RUN python3 -m venv /opt/kokoro/venv \
  && /opt/kokoro/venv/bin/pip install --no-cache-dir kokoro-onnx==0.6.1 soundfile==0.14.0 \
  && curl -fL --retry 3 -o /opt/kokoro/kokoro.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx \
  && curl -fL --retry 3 -o /opt/kokoro/voices.bin https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+# v83: vozes do Piper gravadas por brasileiros (faber, cadu, jeff; dataset CC0), como opcao ao lado do Kokoro.
+# Cada modelo tem ~61 MB. O pacote vem do mesmo lugar que a comunidade usa (sherpa-onnx, no GitHub); daqui
+# so saem o .onnx e o .onnx.json. O Piper roda como programa separado (python -m piper), em venv proprio.
+RUN apt-get update && apt-get install -y --no-install-recommends bzip2 && rm -rf /var/lib/apt/lists/* \
+ && python3 -m venv /opt/piper/venv \
+ && /opt/piper/venv/bin/pip install --no-cache-dir piper-tts==1.9.0 \
+ && mkdir -p /opt/piper/vozes \
+ && for v in faber cadu jeff; do \
+      curl -fL --retry 3 -o /tmp/v.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-$v-medium.tar.bz2 \
+      && tar -xjf /tmp/v.tar.bz2 -C /opt/piper/vozes --strip-components=1 vits-piper-pt_BR-$v-medium/pt_BR-$v-medium.onnx vits-piper-pt_BR-$v-medium/pt_BR-$v-medium.onnx.json \
+      && rm /tmp/v.tar.bz2 || exit 1; \
+    done \
+ && echo "Teste de voz." | /opt/piper/venv/bin/python -m piper -m /opt/piper/vozes/pt_BR-faber-medium.onnx -f /tmp/t.wav && rm /tmp/t.wav
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 COPY --from=build /app/dist ./dist
