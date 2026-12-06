@@ -195,6 +195,38 @@ export function fraseDoAtributo(nome: string, valor: string): string | null {
 }
 
 /**
+ * v80: o mesmo texto, escrito do jeito que o locutor le. A legenda continua com o texto original.
+ *   "Alcance de 200 m"  -> "Alcance de 200 metros"      "Material: Alumínio" -> "Material, Alumínio"
+ *   "Kit c/ 2 un"       -> "Kit com 2 unidades"         "60x60 cm"           -> "60 por 60 centímetros"
+ */
+export function paraFalar(texto: string): string {
+  const UNIDADES: Array<[string, string, string]> = [
+    ['mah', 'miliampere-hora', 'miliamperes-hora'], ['mm', 'milímetro', 'milímetros'], ['cm', 'centímetro', 'centímetros'],
+    ['km', 'quilômetro', 'quilômetros'], ['m', 'metro', 'metros'], ['kg', 'quilo', 'quilos'], ['g', 'grama', 'gramas'],
+    ['ml', 'mililitro', 'mililitros'], ['l', 'litro', 'litros'], ['w', 'watt', 'watts'], ['v', 'volt', 'volts'],
+    ['h', 'hora', 'horas'], ['un', 'unidade', 'unidades'], ['und', 'unidade', 'unidades'], ['pç', 'peça', 'peças'], ['pcs', 'peça', 'peças'],
+  ];
+  let t = String(texto || '').replace(/\s+/g, ' ').trim();
+  t = t.replace(/(\d)\s*[xX×]\s*(?=\d)/g, '$1 por ');
+  t = t.replace(/(\d+(?:[.,]\d+)?)\s*([A-Za-zçÇ]+)(?![A-Za-zÀ-ÿ])/g, (tudo, num: string, un: string) => {
+    const u = UNIDADES.find((x) => x[0] === un.toLowerCase());
+    if (!u) return tudo;
+    return `${num} ${/^(1|0?[.,]\d+|1[.,]0+)$/.test(num) && num.replace(/[.,]0+$/, '') === '1' ? u[1] : u[2]}`;
+  });
+  t = t.replace(/\bc\/\s*/gi, 'com ').replace(/\bp\/\s*/gi, 'para ').replace(/\s*\+\s*/g, ' mais ').replace(/\s*:\s+/g, ', ').replace(/\s*[|/]\s*/g, ', ');
+  return t.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * v80: falas prontas para quem nao escreveu nenhuma: [abertura, uma por beneficio, final].
+ * Sao o proprio titulo e os proprios beneficios, para o video ja sair narrado.
+ */
+export function falasSugeridas(titulo: string, beneficios: string[]): string[] {
+  const ponto = (s: string) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return !t || /[.!?]$/.test(t) ? t : t + '.'; };
+  return [ponto(titulo), ...beneficios.map(ponto), 'Veja todos os detalhes no anúncio.'];
+}
+
+/**
  * v77: titulo para a abertura. O titulo do ML e uma lista de palavras de busca; aqui fica o comeco,
  * ate `max` caracteres, sem terminar em "+", "com", "de" nem em voltagem solta ("127 220v").
  */
@@ -703,7 +735,7 @@ async function gerarAgora(itemId: string, reg: RegistroDeVideo): Promise<void> {
         for (const [i, fala] of falas.entries()) {
           if (!fala) { audios.push(null); continue; }
           const arq = path.join(tmp, `fala${i}.wav`) // o Kokoro grava WAV; os outros mandam MP3 (o ffmpeg le pelo conteudo);
-          await voz.sintetizar(fala, reg.voz, arq);
+          await voz.sintetizar(paraFalar(fala), reg.voz, arq);
           audios.push({ arquivo: arq, duracao: await voz.duracaoDoAudio(arq) });
         }
       } catch (err: any) {
