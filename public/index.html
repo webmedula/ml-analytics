@@ -1817,6 +1817,7 @@ let vidAberto = null;          // itemId com o editor/player aberto
 let vidFicha = {};             // itemId -> ficha do ML
 let vidBlob = {};              // itemId -> { url, geradoEm }
 let vidRefazer = {};           // itemId -> editor aberto para refazer
+let vidRoteiro = {};           // v81: itemId -> roteiro da IA ({ pendente } enquanto escreve, { erro } se falhou)
 let vidVoz = null;              // v79: { ia, provedor, vozes, padrao } do servidor
 let vidFotos = {};             // v77: itemId -> endereços das fotos escolhidas, na ordem do clique
 let vidTimer = null;
@@ -1878,6 +1879,14 @@ async function abrirVideo(itemId) {
   if (!vidFicha[itemId] && (!a.video || a.video.situacao === 'erro')) {
     await lerFichaVid(itemId);
     if (vidAberto === itemId) renderVideos();
+    // v81: com a IA ligada, o roteiro já vem escrito por ela (o servidor guarda; não repete a cada abertura)
+    if (vidVoz && vidVoz.ia && !vidFicha[itemId].erro && !vidRoteiro[itemId] && !a.video) {
+      vidRoteiro[itemId] = { pendente: true };
+      if (vidAberto === itemId) renderVideos();
+      try { vidRoteiro[itemId] = await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/roteiro'); }
+      catch (e) { vidRoteiro[itemId] = { erro: e.message }; }
+      if (vidAberto === itemId) renderVideos();
+    }
   }
 }
 
@@ -1885,7 +1894,11 @@ function editorDoVideo(a, refazendo) {
   const f = vidFicha[a.itemId];
   if (!f) return '<div class="muted">Lendo o anúncio no Mercado Livre…</div>';
   if (f.erro) return '<div class="insight bad">Não consegui ler o anúncio: ' + esc(f.erro) + '</div>';
-  const base = refazendo && a.video ? a.video : { titulo: f.tituloSugerido || f.titulo, beneficios: f.beneficiosSugeridos || [], comPreco: false };
+  const rt = vidRoteiro[a.itemId];
+  if (rt && rt.pendente && !(refazendo && a.video)) return '<div class="insight">✨ A IA está lendo o anúncio e escrevendo o roteiro… leva alguns segundos.</div>';
+  const daIa = rt && rt.cenas && rt.cenas.length ? { titulo: rt.titulo, beneficios: rt.cenas.map(c => c.texto), falas: [rt.falaAbertura || vidFalaDe(rt.titulo)].concat(rt.cenas.map(c => c.fala || vidFalaDe(c.texto)), [rt.falaFinal || 'Veja todos os detalhes no anúncio.']), comPreco: false } : null;
+  const base = refazendo && a.video ? a.video : (daIa || { titulo: f.tituloSugerido || f.titulo, beneficios: f.beneficiosSugeridos || [], comPreco: false });
+  const avisoIa = rt && rt.erro && !(refazendo && a.video) ? '<div class="vid-aviso">A IA não conseguiu escrever o roteiro (' + esc(rt.erro) + '). Abaixo está a sugestão simples, tirada da descrição; revise antes de gerar.</div>' : '';
   if (!vidFotos[a.itemId]) vidFotos[a.itemId] = (refazendo && a.video && a.video.fotos && a.video.fotos.length ? a.video.fotos.filter(u => (f.fotos || []).includes(u)) : (f.fotos || []).slice(0, 5));
   const esc_ = vidFotos[a.itemId];
   // v79: falas do locutor. Guardadas como [abertura, uma por benefício, final].
@@ -1901,7 +1914,8 @@ function editorDoVideo(a, refazendo) {
   return '<div class="vid-editor"><div class="campos">' +
     '<div class="muted">Fotos do vídeo: clique para tirar ou pôr. O número é a ordem; a 1 abre e fecha o vídeo, as outras acompanham os benefícios. Até 5.</div>' +
     '<div class="vid-fotos">' + (f.fotos || []).map((u, i) => { const n = esc_.indexOf(u); return '<span class="vid-foto' + (n >= 0 ? ' on' : '') + '" onclick="vidAlternarFoto(\'' + a.itemId + '\',' + i + ')"><img src="' + esc(u) + '" loading="lazy">' + (n >= 0 ? '<b>' + (n + 1) + '</b>' : '') + '</span>'; }).join('') + '</div>' +
-    (vz.ia ? '<div class="row"><button class="secondary" id="vidIaBtn" onclick="roteiroIa(\'' + a.itemId + '\')">✨ Escrever roteiro com IA</button><span class="muted">Preenche o título, os benefícios e as falas a partir do anúncio. Você revisa antes de gerar.</span></div>' : '') +
+    avisoIa +
+    (vz.ia ? '<div class="row"><button class="secondary" id="vidIaBtn" onclick="roteiroIa(\'' + a.itemId + '\')">✨ Escrever outro roteiro com IA</button><span class="muted">' + (daIa && !(refazendo && a.video) ? 'Este roteiro foi escrito pela IA a partir do anúncio. Revise antes de gerar.' : 'Preenche o título, os benefícios e as falas a partir do anúncio. Você revisa antes de gerar.') + '</span></div>' : '<div class="muted">A IA não está ligada neste painel; as sugestões abaixo vêm direto da descrição.</div>') +
     '<div class="muted">Título (curto; aparece na abertura e no final):</div>' +
     '<div class="vid-par"><input class="txt" id="vidTitulo" maxlength="80" value="' + esc(base.titulo || '') + '" onfocus="this.dataset.antes=this.value" oninput="vidAcompanhar(this,-1);vidConferir()">' + campoFala('vid-fala-abre', 'Fala de abertura (opcional)', fl[0]) + '</div>' +
     '<div class="muted">Benefícios, um por cena. Curtos (até uns 45 caracteres). Os sugeridos vêm da descrição e da ficha técnica:</div>' + bens +
@@ -2014,7 +2028,8 @@ async function ouvirTrilha() {
 async function roteiroIa(itemId) {
   const btn = document.getElementById('vidIaBtn'); if (btn) { btn.disabled = true; btn.textContent = 'Escrevendo…'; }
   try {
-    const r = await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/roteiro');
+    const r = await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/roteiro', { novo: true });
+    vidRoteiro[itemId] = r;
     if (vidAberto !== itemId || !document.getElementById('vidTitulo')) return;
     document.getElementById('vidTitulo').value = r.titulo || '';
     document.querySelector('.vid-fala-abre').value = r.falaAbertura || '';
@@ -2023,7 +2038,7 @@ async function roteiroIa(itemId) {
     document.querySelector('.vid-fala-fim').value = r.falaFinal || '';
     vidConferir();
   } catch (e) { alertaVid('A IA não conseguiu escrever o roteiro: ' + e.message); }
-  finally { const b = document.getElementById('vidIaBtn'); if (b) { b.disabled = false; b.textContent = '✨ Escrever roteiro com IA'; } }
+  finally { const b = document.getElementById('vidIaBtn'); if (b) { b.disabled = false; b.textContent = '✨ Escrever outro roteiro com IA'; } }
 }
 async function ouvirVoz() {
   if (vidAudio && !vidAudio.paused) { vidAudio.pause(); return; }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { FastifyInstance } from 'fastify';
 import path from 'node:path';
-import { TRILHAS, lerAnuncioCompleto, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
+import { TRILHAS, lerRoteiroGuardado, guardarRoteiro, lerAnuncioCompleto, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
 import { escreverRoteiro, iaConfigurada, listarVozes, provedorDeVoz, sintetizar, duracaoDoAudio } from '../core/vozVideos';
 import os from 'node:os';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
@@ -126,12 +126,30 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
       return { mensagem: 'Mercado Livre nao autorizado.' };
     }
     try {
-      const a = await lerAnuncioCompleto((req.params as { itemId: string }).itemId);
-      return await escreverRoteiro(a.ficha, a.descricao, a.atributos);
+      const itemId = (req.params as { itemId: string }).itemId;
+      // v81: a aba pede o roteiro sozinha ao abrir o anuncio; guardado, so reescreve com { novo: true }
+      const novo = !!((req.body || {}) as { novo?: boolean }).novo;
+      const guardado = novo ? null : lerRoteiroGuardado(itemId);
+      if (guardado) return guardado;
+      const a = await lerAnuncioCompleto(itemId);
+      const roteiro = await escreverRoteiro(a.ficha, a.descricao, a.atributos);
+      guardarRoteiro(itemId, roteiro);
+      return roteiro;
     } catch (err: any) {
       reply.code(502);
       return { mensagem: err?.message || 'Nao consegui escrever o roteiro.' };
     }
+  });
+
+  // v81: teste do roteiro pela IA, sem guardar. /debug/videos/roteiro/:itemId?key=
+  app.get('/debug/videos/roteiro/:itemId', async (req) => {
+    const out: any = { ia: iaConfigurada() };
+    try {
+      const a = await lerAnuncioCompleto((req.params as { itemId: string }).itemId);
+      out.sugestaoSimples = { titulo: a.ficha.tituloSugerido, beneficios: a.ficha.beneficiosSugeridos };
+      out.roteiro = await escreverRoteiro(a.ficha, a.descricao, a.atributos);
+    } catch (err: any) { out.erro = err?.message || String(err); }
+    return out;
   });
 
   // v79: teste do servico de voz (gera uma frase e mede). /debug/videos/voz?key=&voz=&texto=

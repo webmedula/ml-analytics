@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { falasSugeridas, paraFalar, alinharFalas, iniciosDasCenas, trechosDaLegenda, trilhaValida, fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
+import { agruparCompatibilidade, cortarFrase, falasSugeridas, paraFalar, alinharFalas, iniciosDasCenas, trechosDaLegenda, trilhaValida, fraseDoAtributo, tituloCurto, cortar, duracaoTotal, encurtarTitulo, extrairBeneficios, fmtPreco, montarFiltro, montarRoteiro, quebrarLinhas, textoPermitido } from './videos';
 
 describe('textos do video', () => {
   it('corta sem partir palavra', () => {
@@ -191,5 +191,34 @@ describe('v80: falas sugeridas e leitura do locutor', () => {
   it('nao mexe em palavra comum nem em modelo', () => {
     expect(paraFalar('3 modos de luz')).toBe('3 modos de luz');
     expect(paraFalar('Lâmpada H4 com 2 lados')).toBe('Lâmpada H4 com 2 lados');
+  });
+});
+
+describe('v81: compatibilidade agrupada e corte sem frase pela metade', () => {
+  const desc = [
+    'Sensor de pressão dos pneus TPMS.',
+    'APLICAÇÃO:',
+    '- Chevrolet Onix de 2016 a 2024 - Menos a versão Joy e Plus',
+    '- Chevrolet Cobalt de 2016 a 2024 - Menos a versão LT',
+    '- Chevrolet Spin de 2016 a 2024 - Menos a versão Activ',
+    '- Chevrolet Cruze de 2016 a 2024 - Menos a versão Sport6',
+    '- Frequência de 433 MHz',
+  ].join('\n');
+  it('junta os carros numa frase so', () => {
+    const b = extrairBeneficios(desc);
+    expect(b[0]).toBe('Serve em Onix, Cobalt, Spin e Cruze');
+    expect(b.filter((x) => /Chevrolet/.test(x))).toEqual([]);
+    expect(b).toContain('Frequência de 433 MHz');
+  });
+  it('lista grande termina em "e outros" e cabe na tela', () => {
+    const r = agruparCompatibilidade(['Fiat Uno 2010 a 2020', 'Fiat Palio 2010 a 2017', 'Fiat Strada 2010 a 2020', 'Fiat Siena 2010 a 2016', 'Fiat Fiorino 2014 a 2022', 'Fiat Idea 2010 a 2016', 'Fiat Doblo 2010 a 2020']);
+    expect(r!.frase.length).toBeLessThanOrEqual(46);
+    expect(r!.frase).toMatch(/^Serve em Uno, Palio.* e outros$/);
+    expect(agruparCompatibilidade(['Bateria dura de 2019 a 2024 ciclos'])).toBeNull();
+  });
+  it('nao termina em palavra solta', () => {
+    expect(cortarFrase('Chevrolet Cobalt de 2016 a 2024 - Menos a versão LT e LTZ', 46)).toBe('Chevrolet Cobalt de 2016 a 2024');
+    expect(cortarFrase('Acabamento resistente que acompanha o formato original do', 46)).not.toMatch(/\s(do|o|que)$/);
+    expect(cortarFrase('Recarregável por USB', 46)).toBe('Recarregável por USB');
   });
 });

@@ -119,6 +119,51 @@ function quebrarGuloso(texto: string, max: number, maxLinhas: number): string[] 
   return linhas;
 }
 
+/**
+ * v81: corta sem deixar a frase pela metade. Se passa do limite e tem um aposto (" - ...", "(...)", ", ..."),
+ * fica com a parte principal; e nunca termina em palavra solta ("Menos a", "com", "de").
+ */
+export function cortarFrase(s: string, max: number): string {
+  let t = String(s || '').replace(/\s+/g, ' ').trim();
+  if (t.length > max) {
+    const m = /^(.{8,}?)(\s[-–—]\s|\s*\(|[;:]\s|,\s)/.exec(t);
+    if (m && m[1].length <= max) t = m[1];
+  }
+  t = cortar(t, max);
+  for (let i = 0; i < 4; i++) {
+    const antes = t;
+    t = t.replace(/[\s,;:\-–—(]+$/u, '').replace(/\s+(a|à|o|as|os|um|uma|de|da|do|das|dos|e|ou|com|sem|para|por|em|no|na|que|menos|mais|exceto|até|ate|ao)$/i, '');
+    if (t === antes) break;
+  }
+  return t;
+}
+
+/**
+ * v81: linhas de compatibilidade ("Chevrolet Onix de 2016 a 2024 - Menos a versao X") viram uma frase:
+ * "Serve em Onix, Cobalt, Spin e Cruze". Precisa de 2 ou mais linhas no formato "<nome> AAAA a AAAA".
+ */
+export function agruparCompatibilidade(linhas: string[]): { frase: string; linhas: Set<string> } | null {
+  const RE = /^(.{2,32}?)\s*[-–:,]?\s+(?:de\s+|desde\s+)?((?:19|20)\d{2})\s*(?:a|à|até|ate|-|–|\/)\s*((?:19|20)\d{2})\b/i;
+  const achadas: Array<{ linha: string; nome: string }> = [];
+  for (const l of linhas) {
+    const m = RE.exec(l);
+    if (m && /[A-Za-zÀ-ÿ]{2}/.test(m[1])) achadas.push({ linha: l, nome: m[1].replace(/\s+/g, ' ').trim() });
+  }
+  if (achadas.length < 2) return null;
+  // marca repetida em todas ("Chevrolet Onix", "Chevrolet Cobalt") sai do nome
+  const primeiras = new Set(achadas.map((a) => a.nome.split(' ')[0].toLowerCase()));
+  const todasComDuas = achadas.every((a) => a.nome.split(' ').length >= 2);
+  let nomes = achadas.map((a) => (primeiras.size === 1 && todasComDuas ? a.nome.split(' ').slice(1).join(' ') : a.nome));
+  nomes = [...new Set(nomes)];
+  const juntar = (n: string[], resto: boolean) => (resto ? n.join(', ') + ' e outros' : n.length > 1 ? n.slice(0, -1).join(', ') + ' e ' + n[n.length - 1] : n[0]);
+  let frase = '';
+  for (let k = nomes.length; k >= 1; k--) {
+    frase = 'Serve em ' + juntar(nomes.slice(0, k), k < nomes.length);
+    if (frase.length <= 46) break;
+  }
+  return { frase, linhas: new Set(achadas.map((a) => a.linha)) };
+}
+
 /** v78: atributos internos do ML que nao dizem nada ao cliente ("Tipo da embalagem do vendor", "Origem do dado..."). */
 const ATRIBUTO_SEM_APELO = /embalagem|pacote|origem|dado|vendor|vendedor|validade|fabricante|c[oó]digo|sku|gtin|ean|ncm|fiscal|garantia|condi[cç][aã]o|caracter[ií]sticas do produto|registro|anvisa|inmetro|homologa|cat[aá]logo|n[uú]mero de pe[cç]a|part number|oem|marca|modelo|linha|unidades por|formato de venda|tipo de an[uú]ncio/i;
 const ATRIBUTOS_IGNORADOS = new Set([
@@ -136,7 +181,7 @@ export function extrairBeneficios(descricao: string, atributos: Array<{ id?: str
   const out: string[] = [];
   const ja = new Set<string>();
   const add = (s: string) => {
-    const c = cortar(s, 46);
+    const c = cortarFrase(s, 46);
     const k = c.toLowerCase();
     if (c.length < 8 || ja.has(k) || !textoPermitido(c)) return;
     ja.add(k);
@@ -146,7 +191,11 @@ export function extrairBeneficios(descricao: string, atributos: Array<{ id?: str
   const linhas = String(descricao || '').split(/\r?\n|(?<=\D[.!])\s+(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ])/);
   const comMarcador: string[] = [];
   const semMarcador: string[] = [];
+  // v81: lista de carros/modelos ("Chevrolet Onix de 2016 a 2024 - ...") vira UM beneficio so
+  const compat = agruparCompatibilidade(linhas.map(limparLinha));
+  if (compat) add(compat.frase);
   for (const bruta of linhas) {
+    if (compat && compat.linhas.has(limparLinha(bruta))) continue;
     const marcada = /^\s*([\-–—•*·>»✓✔☑►▶]|[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]|\d+[.)])/u.test(bruta);
     const l = limparLinha(bruta).replace(/[.;!]+$/, '');
     if (l.length < 10 || l.length > 70) continue;
@@ -564,6 +613,18 @@ function pastaVideos(): string {
   return p;
 }
 function caminhoEstado(): string { return path.join(pastaVideos(), 'estado.json'); }
+function caminhoRoteiros(): string { return path.join(pastaVideos(), 'roteiros.json'); }
+/** v81: roteiro da IA guardado por anuncio, para nao pedir (e pagar) de novo a cada vez que a aba abre. */
+export function lerRoteiroGuardado<T = unknown>(itemId: string): T | null {
+  try { return (JSON.parse(fs.readFileSync(caminhoRoteiros(), 'utf8'))[itemId]?.roteiro as T) ?? null; } catch { return null; }
+}
+export function guardarRoteiro(itemId: string, roteiro: unknown): void {
+  let tudo: Record<string, unknown> = {};
+  try { tudo = JSON.parse(fs.readFileSync(caminhoRoteiros(), 'utf8')); } catch { /* primeiro */ }
+  tudo[itemId] = { roteiro, em: new Date().toISOString() };
+  fs.mkdirSync(pastaVideos(), { recursive: true });
+  fs.writeFileSync(caminhoRoteiros(), JSON.stringify(tudo));
+}
 export function caminhoDoVideo(itemId: string): string { return path.join(pastaVideos(), `${itemId.replace(/[^A-Za-z0-9_-]/g, '')}.mp4`); }
 
 export function lerEstado(): Record<string, RegistroDeVideo> {

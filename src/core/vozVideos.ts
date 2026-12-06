@@ -213,6 +213,9 @@ Regras:
 - "cenas": de 3 a 4 itens. Cada um e UM beneficio real do produto, tirado do anuncio. "texto" aparece na tela: ate 38 caracteres, direto. "fala" e a frase dita pelo locutor sobre esse beneficio: ate 100 caracteres, natural, tom de vendedor simpatico.
 - "falaFinal": convite curto para ver o anuncio, ate 70 caracteres.
 - PROIBIDO (o Mercado Livre recusa o video): preco, valor, promocao, desconto, oferta, cupom, frete, entrega, envio, parcelamento, estoque, garantia, contato, telefone, redes sociais, links, "o melhor", "o unico", comparacao com concorrentes, promessas de resultado, e a palavra "compre".
+- Fale como um vendedor simpatico explicando para o cliente por que aquilo ajuda no dia a dia; a "fala" NAO repete o "texto" da tela, ela completa.
+- Lista de compatibilidade (varios carros, modelos, anos, aparelhos) vira UMA cena so, resumida ("Serve em Onix, Cobalt, Spin e Cruze"); nunca uma cena por modelo e nunca as excecoes ("menos a versao...").
+- Nenhuma frase pode terminar cortada ou em palavra solta.
 - Nao invente caracteristica que nao esteja no anuncio. Sem emojis. Escreva numeros de um jeito facil de falar.`;
 
 /** Tira o JSON da resposta do modelo (as vezes vem com cerca de codigo ou uma frase em volta). */
