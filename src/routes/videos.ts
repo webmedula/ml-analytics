@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { FastifyInstance } from 'fastify';
 import path from 'node:path';
 import { TRILHAS, lerRoteiroGuardado, guardarRoteiro, lerAnuncioCompleto, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
-import { escreverRoteiro, iaConfigurada, listarVozes, provedorDeVoz, sintetizar, duracaoDoAudio } from '../core/vozVideos';
+import { vozPadrao, escreverRoteiro, iaConfigurada, listarVozes, provedorDeVoz, sintetizar, duracaoDoAudio } from '../core/vozVideos';
 import os from 'node:os';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 
@@ -98,7 +98,7 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
     let vozes: Awaited<ReturnType<typeof listarVozes>> = [];
     let erro: string | undefined;
     try { vozes = await listarVozes(); } catch (err: any) { erro = err?.message || String(err); }
-    return { ia: iaConfigurada(), provedor, vozes, padrao: (process.env.VOZ_PADRAO || '').trim() || null, erro };
+    return { ia: iaConfigurada(), provedor, vozes, padrao: vozPadrao(), erro };
   });
 
   // v79: amostra da voz escolhida (uma frase curta), para ouvir na aba antes de gerar.
