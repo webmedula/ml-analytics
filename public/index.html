@@ -224,6 +224,7 @@
     </div>
     <div id="promoAuto"></div>
     <div id="promoHistorico"></div>
+    <div id="promoHistPrecos"></div>
     <div id="acompResumo"></div>
     <div id="promocoesBody"></div>
   </section>
@@ -995,6 +996,7 @@ async function carregarPromocoes(forcar) {
   const el = document.getElementById('promocoesBody');
   carregarAuto();
   carregarHistorico();
+  renderHistPrecos();
   if (promocoes && !forcar) { renderPromocoes(); carregarAcompanhamento(); return; }
   el.innerHTML = '<div class="muted" style="padding:16px 0;text-align:center">' + (forcar ? 'varrendo todos os anúncios no ML (leva 1 a 3 minutos)...' : 'carregando...') + '</div>';
   try {
@@ -1199,6 +1201,67 @@ function renderHistorico() {
     '</tbody></table></div>' +
     '<div class="muted" style="margin-top:6px">"+ por venda" é o que a aba calculava na hora da adesão: quanto você passa a receber a mais (ou a menos) por venda. "Vendas desde" conta as vendas do anúncio a partir da adesão até o fim da promoção. Adesões feitas antes desta versão não têm a conta (—).</div>' +
     '</details></div>';
+  el.innerHTML = h;
+}
+
+// --- v89: histórico de vendas com e sem promoção (embasamento) ---
+let hp = null, hpAberto = false, hpFiltro = '', hpBusca = '', hpDet = {}, hpTimer = null, hpErro = null;
+const HP_VER = { compensa: '✅ Promoção compensou', nao_compensa: '❌ Promoção não compensou', empata: '➖ Deu na mesma', sem_base: '⏳ Falta comparação', pouca_venda: 'Pouca venda' };
+async function carregarHistPrecos() {
+  hpErro = null;
+  try { hp = await api('/api/promocoes/historico-precos'); } catch (e) { hpErro = e.message; }
+  renderHistPrecos();
+  clearTimeout(hpTimer);
+  if (hp && hp.busca && hp.busca.rodando) hpTimer = setTimeout(carregarHistPrecos, 5000);
+}
+function hpBuscar(v) { hpBusca = v; renderHistPrecos(); const i = document.getElementById('hpBuscaInput'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }
+function abrirHistPrecos(open) { hpAberto = open; if (open && !hp) carregarHistPrecos(); }
+async function buscarHistPrecos() {
+  if (!confirm('Buscar no Mercado Livre as vendas dos últimos 12 meses? Roda em segundo plano e pode levar alguns minutos. Não muda nada nos anúncios.')) return;
+  try { await apiPost('/api/promocoes/historico-precos/buscar'); } catch (e) { alert('Não começou: ' + e.message); }
+  carregarHistPrecos();
+}
+function hpLado(l, comDesc) {
+  if (!l.dias) return '<span class="muted">—</span>';
+  return (comDesc ? '<span class="muted">−' + String(l.descontoMedio).replace('.', ',') + '% · </span>' : '') +
+    String(l.vendasPorDia).replace('.', ',') + ' vend./dia<div class="muted">recebe ' + fmtMoney(l.recebidoPorDia) + '/dia · ' + l.meses + ' mês(es)</div>';
+}
+function renderHistPrecos() {
+  const el = document.getElementById('promoHistPrecos');
+  if (!el) return;
+  let h = '<div class="auto-box"><details' + (hpAberto ? ' open' : '') + ' ontoggle="abrirHistPrecos(this.open)"><summary><b>📈 Promoção vale a pena? Histórico de vendas</b> <span class="muted">· por anúncio, meses com promoção x sem promoção</span></summary>';
+  if (hpErro) h += '<div class="insight warn" style="margin:8px 0">' + esc(hpErro) + '</div>';
+  else if (!hp) h += '<div class="muted" style="margin:8px 0">carregando…</div>';
+  else {
+    const b = hp.busca || {};
+    h += '<div class="row" style="margin:8px 0;gap:10px;flex-wrap:wrap;align-items:center"><span class="muted">Base: vendas guardadas desde <b>' + (hp.desde ? fmtData(hp.desde) : '—') + '</b>.</span>' +
+      (b.rodando ? '<span class="insight" style="margin:0">⏳ Buscando vendas antigas no ML… ' + b.janelasFeitas + ' de ' + b.janelasTotal + ' semanas (' + b.vendasNovas + ' vendas novas). Atualiza sozinho.</span>'
+        : '<button class="secondary" onclick="buscarHistPrecos()">Buscar 12 meses de vendas no ML</button>' +
+          (b.terminouEm ? '<span class="muted">última busca ' + fmtHora(b.terminouEm) + ': ' + b.vendasNovas + ' vendas novas' + (b.janelasCortadas ? ', ' + b.janelasCortadas + ' semana(s) com venda demais (parte ficou de fora)' : '') + (b.erro ? ' · erro: ' + esc(b.erro) : '') + '</span>' : '')) + '</div>';
+    const c = hp.contagem;
+    const chip = (f, t) => '<button class="secondary" onclick="hpFiltro=\'' + f + '\';renderHistPrecos()" style="' + (hpFiltro === f ? 'background:var(--accent);color:#fff' : '') + '">' + t + '</button>';
+    h += '<div class="row" style="margin:8px 0;gap:6px;flex-wrap:wrap">' + chip('', 'Todos · ' + hp.anuncios.length) + chip('compensa', '✅ Compensou · ' + c.compensa) + chip('nao_compensa', '❌ Não compensou · ' + c.nao_compensa) +
+      chip('empata', '➖ Na mesma · ' + c.empata) + chip('sem_base', '⏳ Falta comparação · ' + c.sem_base) +
+      '<input id="hpBuscaInput" class="mini" style="width:200px" placeholder="buscar anúncio ou MLB" value="' + esc(hpBusca) + '" oninput="hpBuscar(this.value)"></div>';
+    const q = hpBusca.trim().toLowerCase();
+    const lista = hp.anuncios.filter(a => (!hpFiltro || a.veredito === hpFiltro) && (!q || (a.titulo || '').toLowerCase().includes(q) || a.itemId.toLowerCase().includes(q)));
+    h += '<div class="table-scroll"><table><thead><tr><th>Anúncio</th><th>Sem promoção</th><th>Com promoção</th><th>Resultado</th></tr></thead><tbody>' +
+      (lista.slice(0, 100).map(a => {
+        const res = HP_VER[a.veredito] + (a.variacaoRecebido != null ? '<div class="muted">recebeu ' + a.variacaoRecebido + '% do normal por dia' + (a.variacaoVendas != null ? ' · vendeu ' + a.variacaoVendas + '%' : '') + '</div>' : '');
+        let r = '<tr style="cursor:pointer" onclick="hpDet[\'' + a.itemId + '\']=!hpDet[\'' + a.itemId + '\'];renderHistPrecos()"><td>' + esc(a.titulo || a.itemId) + '<div class="muted">' + esc(a.itemId) + ' · ' + a.unidades + ' vendas · ' + (hpDet[a.itemId] ? '▲ fechar' : '▼ mês a mês') + '</div></td>' +
+          '<td>' + hpLado(a.sem, false) + '</td><td>' + hpLado(a.com, true) + '</td><td>' + res + '</td></tr>';
+        if (hpDet[a.itemId]) {
+          r += '<tr><td colspan="4" style="background:rgba(0,0,0,.02)"><table style="margin:0"><thead><tr><th>Mês</th><th class="num">Vendas</th><th class="num">Por dia</th><th class="num">Desconto médio</th><th class="num">Recebido</th><th></th></tr></thead><tbody>' +
+            a.meses.map(m => '<tr><td>' + m.mes.slice(5) + '/' + m.mes.slice(0, 4) + (m.dias < 28 ? ' <span class="muted">(' + m.dias + ' dias)</span>' : '') + '</td><td class="num">' + m.unidades + '</td><td class="num">' + (m.dias ? String(Math.round(m.unidades / m.dias * 10) / 10).replace('.', ',') : '—') + '</td>' +
+              '<td class="num">' + (m.unidades ? String(m.descontoMedio).replace('.', ',') + '%' : '—') + '</td><td class="num">' + fmtMoney(m.recebido) + '</td><td>' + (m.comPromocao ? '<span class="tag">com promoção</span>' : '') + '</td></tr>').join('') +
+            '</tbody></table><div class="muted" style="margin-top:6px">Vendas por faixa de desconto: ' + a.faixas.map(f => f.faixa + ' ' + f.pct + '% (recebe ' + fmtMoney(f.recebidoPorVenda) + '/venda)').join(' · ') + '</div></td></tr>';
+        }
+        return r;
+      }).join('') || '<tr><td colspan="4" class="muted" style="text-align:center">Nada neste filtro.</td></tr>') +
+      '</tbody></table></div>' + (lista.length > 100 ? '<div class="muted">Mostrando 100 de ' + lista.length + '. Use a busca.</div>' : '') +
+      '<div class="muted" style="margin-top:6px">Como é a conta: um mês conta como "com promoção" quando pelo menos metade das vendas saiu com 3% ou mais de desconto. "Recebe" = preço pago − tarifa do ML − frete (vendas antigas sem frete usam a média do anúncio; não desconta o custo do produto). Compara vendas e quanto recebeu por dia nos meses com e sem promoção. Precisa de pelo menos 14 dias de cada lado e 10 vendas. Época do ano e falta de estoque também mexem nas vendas, então use como indicação, não como certeza.</div>';
+  }
+  h += '</details></div>';
   el.innerHTML = h;
 }
 

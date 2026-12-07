@@ -203,6 +203,11 @@ function migrar(banco: DatabaseSync): void {
   if (!colunas.some((c) => c.name === 'programadas_json')) {
     banco.exec('ALTER TABLE promocoes_fotos ADD COLUMN programadas_json TEXT');
   }
+  // v89: preco sem desconto de cada venda (full_unit_price), para medir o efeito das promocoes.
+  const colVendas = banco.prepare('PRAGMA table_info(vendas)').all() as Array<{ name: string }>;
+  if (!colVendas.some((c) => c.name === 'preco_cheio')) {
+    banco.exec('ALTER TABLE vendas ADD COLUMN preco_cheio REAL');
+  }
 }
 
 export function abrirBanco(): DatabaseSync {
@@ -580,6 +585,37 @@ export function serieDiaria(de: string, ate: string, itemId?: string): Array<{ d
 export function custosPorSku(): Map<string, number> {
   const rows = abrirBanco().prepare('SELECT sku, custo FROM custos WHERE custo IS NOT NULL').all() as Array<{ sku: string; custo: number }>;
   return new Map(rows.map((r) => [r.sku, r.custo]));
+}
+
+/** v89: vendas por anuncio, mes e preco (sem canceladas), para o historico de promocoes. */
+export interface VendaPorPreco {
+  item_id: string;
+  titulo: string | null;
+  sku: string | null;
+  mes: string;
+  preco: number;
+  preco_cheio: number | null;
+  unidades: number;
+  bruto: number;
+  comissao: number;
+  frete: number;
+  unidades_com_frete: number;
+  dias: number;
+}
+export function vendasPorMesEPreco(de: string): VendaPorPreco[] {
+  return abrirBanco().prepare(`
+    SELECT item_id, MAX(titulo) AS titulo, MAX(sku) AS sku, substr(data,1,7) AS mes, ROUND(preco_unitario,2) AS preco,
+           MAX(preco_cheio) AS preco_cheio, COALESCE(SUM(quantidade),0) AS unidades, COALESCE(SUM(bruto),0) AS bruto,
+           COALESCE(SUM(comissao),0) AS comissao, COALESCE(SUM(frete),0) AS frete,
+           COALESCE(SUM(CASE WHEN frete IS NOT NULL THEN quantidade ELSE 0 END),0) AS unidades_com_frete,
+           COUNT(DISTINCT data) AS dias
+    FROM vendas WHERE data >= ? AND COALESCE(status,'') <> 'cancelled' AND preco_unitario > 0
+    GROUP BY item_id, mes, ROUND(preco_unitario,2)`).all(de) as any[];
+}
+/** v89: data da venda mais antiga guardada. */
+export function primeiraVenda(): string | null {
+  const r = abrirBanco().prepare('SELECT MIN(data) AS d FROM vendas').all() as Array<{ d: string | null }>;
+  return r[0]?.d ?? null;
 }
 
 /** v64: unidades vendidas (sem canceladas) de um anuncio entre duas datas YYYY-MM-DD, inclusive. */

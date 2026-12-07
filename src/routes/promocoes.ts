@@ -7,6 +7,10 @@ import { logger } from '../logger';
 import { bancoDisponivel, ultimasFotosDoAnuncio } from '../db/banco';
 import { obterAcompanhamento } from '../core/promocoesAcompanhamentoConsulta';
 import { config } from '../config';
+import { montarHistoricoPrecos } from '../core/historicoPrecos';
+import { buscarHistoricoDeVendas, estadoDaBuscaHistorico } from '../db/ingestao';
+import { primeiraVenda, vendasPorMesEPreco } from '../db/banco';
+import { diaBrasilia } from '../core/promocoesAcompanhamento';
 import { obterAuto, rodarAutoEmSegundoPlano, salvarRegras, zerarSimulacao } from '../core/promocoesAuto';
 import { AdesaoBloqueada, aderir, historicoParaPainel, lerHistoricoAdesoes, listarPromocoes, simularAdesao } from '../core/promocoesAdesao';
 
@@ -172,6 +176,34 @@ export async function promocoesRoutes(app: FastifyInstance): Promise<void> {
     rodarAutoEmSegundoPlano();
     reply.code(202);
     return obterAuto();
+  });
+
+  /**
+   * v89: historico de vendas com e sem promocao por anuncio (ultimos ?meses=, padrao 12), do banco local.
+   * Traz tambem o estado da busca de meses antigos no ML.
+   */
+  app.get('/api/promocoes/historico-precos', async (req, reply) => {
+    if (!bancoDisponivel()) {
+      reply.code(503);
+      return { mensagem: 'Banco local indisponivel.' };
+    }
+    const meses = Math.min(12, Math.max(1, Math.trunc(Number((req.query as { meses?: string } | undefined)?.meses)) || 12));
+    const hoje = diaBrasilia(Date.now());
+    const corte = new Date(Date.now() - meses * 30.5 * 86400000).toISOString().slice(0, 7) + '-01';
+    const primeira = primeiraVenda();
+    const desde = primeira && primeira > corte ? primeira : corte;
+    return { ...montarHistoricoPrecos(vendasPorMesEPreco(desde), desde, hoje), meses, busca: estadoDaBuscaHistorico() };
+  });
+
+  /** v89: busca no ML os pedidos dos ultimos 12 meses (segundo plano). */
+  app.post('/api/promocoes/historico-precos/buscar', async (req, reply) => {
+    if (semMl(reply)) return;
+    if (!bancoDisponivel()) {
+      reply.code(503);
+      return { mensagem: 'Banco local indisponivel.' };
+    }
+    reply.code(202);
+    return { busca: buscarHistoricoDeVendas(Number((req.query as { meses?: string } | undefined)?.meses) || 12) };
   });
 
   app.post('/api/promocoes/auto/zerar-simulacao', async () => {
