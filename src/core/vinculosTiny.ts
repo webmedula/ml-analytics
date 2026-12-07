@@ -42,6 +42,8 @@ export interface VinculoTiny {
   /** pedido do Tiny que provou o vinculo (origem 'pedido') */
   pedidoTiny: string | null;
   verificadoEm: string;
+  /** v91: quando o Tiny poe mais de um produto no pedido (kit desmontado), os produtos e quantidades por unidade vendida */
+  componentes?: Array<{ id: string | null; sku: string | null; quantidade: number; custo: number | null }>;
   /** v90: de onde veio: tela de Anuncios do Tiny (API), planilha exportada dela, ou um pedido importado */
   origem?: 'anuncios' | 'planilha' | 'pedido';
 }
@@ -53,6 +55,8 @@ interface ArquivoVinculos {
   atualizadoEm: string | null;
   /** v90: anuncios que o Tiny mostra como "Nao relacionado" (sem produto ligado) */
   naoRelacionados?: Record<string, { skuNoAnuncio: string | null; em: string; origem: 'anuncios' | 'planilha' }>;
+  /** v91: por que o vinculo de um anuncio nao foi achado na ultima tentativa */
+  motivos?: Record<string, string>;
   /** v90: ultima leitura da tela de Anuncios pela API */
   fonteAnuncios?: { ok: boolean; em: string; lidos: number; caminho: string | null; erro: string | null };
 }
@@ -83,7 +87,8 @@ function carregar(): ArquivoVinculos {
   try {
     if (fs.existsSync(caminho())) {
       const d = JSON.parse(fs.readFileSync(caminho(), 'utf-8'));
-      cache = { porItem: d?.porItem ?? {}, tentativas: d?.tentativas ?? {}, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios };
+      // v91: arquivo de antes da v91 (sem motivos): as tentativas falhas sao refeitas agora, com a leitura de kits.
+      cache = { porItem: d?.porItem ?? {}, tentativas: d?.motivos ? d?.tentativas ?? {} : {}, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios, motivos: d?.motivos ?? {} };
       return cache;
     }
   } catch {
@@ -119,6 +124,11 @@ export function statusVinculos(): StatusVinculos {
   };
 }
 
+/** v91: motivo da ultima tentativa sem vinculo, por anuncio. */
+export function obterMotivos(): Record<string, string> {
+  return carregar().motivos ?? {};
+}
+
 /** v90: anuncios que o Tiny mostra como "Nao relacionado". */
 export function obterNaoRelacionados(): Record<string, { skuNoAnuncio: string | null; em: string; origem: 'anuncios' | 'planilha' }> {
   return carregar().naoRelacionados ?? {};
@@ -129,7 +139,7 @@ export function obterNaoRelacionados(): Record<string, { skuNoAnuncio: string | 
  * do mais recente para o mais antigo. Pedido com dois anuncios nao serve: nao da para saber qual item do
  * Tiny e de qual anuncio. PURA.
  */
-export function candidatosPorAnuncio(linhas: Array<Pick<LinhaDePedido, 'itemId' | 'orderId' | 'packId' | 'dataCriacao'>>, maxPorAnuncio = 3): Map<string, string[]> {
+export function candidatosPorAnuncio(linhas: Array<Pick<LinhaDePedido, 'itemId' | 'orderId' | 'packId' | 'dataCriacao'>>, maxPorAnuncio = 5): Map<string, string[]> {
   const itensPorChave = new Map<string, Set<string>>();
   const dataPorChave = new Map<string, number>();
   const anota = (chave: string | null | undefined, itemId: string, data: number) => {
@@ -154,6 +164,30 @@ export function candidatosPorAnuncio(linhas: Array<Pick<LinhaDePedido, 'itemId' 
     const lista = out.get(itemId) ?? [];
     if (lista.length < maxPorAnuncio) lista.push(chave);
     out.set(itemId, lista);
+  }
+  return out;
+}
+
+/**
+ * v91: custo por unidade vendida no ML de um pedido do Tiny com varios produtos (kit que o Tiny desmonta no pedido).
+ * null quando falta o custo de algum produto. PURA.
+ */
+export function custoDaComposicao(componentes: Array<{ quantidade: number; custo: number | null }>, unidadesNoMl: number): number | null {
+  if (!componentes.length || !(unidadesNoMl > 0)) return null;
+  let total = 0;
+  for (const c of componentes) {
+    if (c.custo == null || !(c.custo > 0)) return null;
+    total += c.custo * c.quantidade;
+  }
+  return Math.round((total / unidadesNoMl) * 100) / 100;
+}
+
+/** v91: unidades do anuncio em cada pedido/carrinho do ML. PURA. */
+export function unidadesPorPedido(linhas: Array<Pick<LinhaDePedido, 'itemId' | 'orderId' | 'packId' | 'quantidade'>>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const l of linhas) {
+    const q = Number(l.quantidade ?? 0) || 0;
+    for (const k of [l.orderId, l.packId]) if (k) out.set(`${k}|${l.itemId}`, (out.get(`${k}|${l.itemId}`) ?? 0) + q);
   }
   return out;
 }
@@ -188,10 +222,25 @@ const pausa = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function atualizarVinculos(
   linhas: LinhaDePedido[],
   itemIds: string[],
-  opcoes: { dias?: number; maxPedidos?: number; skuConhecido?: (sku: string | null) => boolean } = {},
+  opcoes: { dias?: number; maxPedidos?: number; skuConhecido?: (sku: string | null) => boolean; custoDoSku?: (sku: string | null) => number | null } = {},
 ): Promise<{ novos: number; conferidos: number; semPedidoNoTiny: number }> {
   const d = carregar();
+  let chamadas = 0;
+  d.motivos = d.motivos ?? {};
   const candidatos = candidatosPorAnuncio(linhas);
+  const unidades = unidadesPorPedido(linhas);
+  // custo de um produto do Tiny: pelo SKU no cache, senao pelo detalhe (guardado para nao repetir)
+  const custoPorId = new Map<string, number | null>();
+  const custoDoProduto = async (pr: ProdutoDoPedidoTiny): Promise<number | null> => {
+    const c = opcoes.custoDoSku ? opcoes.custoDoSku(pr.sku) : null;
+    if (c != null) return c;
+    if (!pr.id) return null;
+    if (custoPorId.has(pr.id)) return custoPorId.get(pr.id) ?? null;
+    let v: number | null = null;
+    try { v = normalizarProduto(await buscarProdutoDetalhe(pr.id)).custo; chamadas++; await pausa(350); } catch { /* sem custo */ }
+    custoPorId.set(pr.id, v);
+    return v;
+  };
   const fila = pendentes(itemIds, d, candidatos);
   const r = { novos: 0, conferidos: 0, semPedidoNoTiny: 0 };
   if (!fila.length) return r;
@@ -202,16 +251,17 @@ export async function atualizarVinculos(
   const porNumero = new Map<string, string>();
   for (const p of pedidos) for (const n of p.numerosNoCanal) if (!porNumero.has(n)) porNumero.set(n, p.id);
 
-  let chamadas = 0;
   let interrompido = false;
   const max = opcoes.maxPedidos ?? 400;
   for (const itemId of fila) {
     if (chamadas >= max || interrompido) break;
     let achou: ProdutoDoPedidoTiny | null = null;
     let pedidoTiny: string | null = null;
+    let composicao: { produtos: ProdutoDoPedidoTiny[]; unidadesMl: number } | null = null;
+    const vistos: string[] = [];
     for (const chave of candidatos.get(itemId) ?? []) {
       const idTiny = porNumero.get(chave);
-      if (!idTiny) continue;
+      if (!idTiny) { vistos.push(`pedido ${chave} do ML nao achado no Tiny`); continue; }
       chamadas++;
       let detalhe: any;
       try {
@@ -220,16 +270,40 @@ export async function atualizarVinculos(
         // Limite de chamadas do Tiny: para aqui e guarda o que ja achou; a proxima rodada continua.
         if (err?.status === 429) { interrompido = true; break; }
         logger.warn(`[VINCULOS] pedido ${idTiny} no Tiny: ${err?.message || err}`);
+        vistos.push(`erro ao ler o pedido ${idTiny} do Tiny`);
         continue;
       }
-      const unico = produtoUnico(produtosDoPedido(detalhe));
+      const produtos = produtosDoPedido(detalhe);
       await pausa(350);
+      const unico = produtoUnico(produtos);
       if (unico) { achou = unico; pedidoTiny = idTiny; break; }
+      // v91: varios produtos num pedido com um anuncio so = kit que o Tiny desmonta no pedido
+      if (produtos.length > 1 && !composicao) { composicao = { produtos, unidadesMl: unidades.get(`${chave}|${itemId}`) ?? 0 }; pedidoTiny = idTiny; }
+      if (!produtos.length) vistos.push(`pedido ${idTiny} do Tiny sem itens`);
       if (chamadas >= max) break;
     }
     if (interrompido) break;
+    if (!achou && composicao && pedidoTiny) {
+      const componentes = [];
+      for (const pr of composicao.produtos) {
+        const un = composicao.unidadesMl > 0 ? (pr.quantidade ?? 1) / composicao.unidadesMl : (pr.quantidade ?? 1);
+        componentes.push({ id: pr.id, sku: pr.sku, quantidade: Math.round(un * 1000) / 1000, custo: await custoDoProduto(pr) });
+      }
+      const custo = custoDaComposicao(componentes, 1);
+      const antes = d.porItem[itemId];
+      if (antes) r.conferidos++; else r.novos++;
+      d.porItem[itemId] = {
+        itemId, produtoId: null, sku: null,
+        descricao: componentes.map((c) => `${c.quantidade}x ${c.sku ?? c.id}`).join(' + '),
+        custo, componentes, pedidoTiny, verificadoEm: new Date().toISOString(), origem: 'pedido',
+      };
+      delete d.tentativas[itemId];
+      delete d.motivos[itemId];
+      continue;
+    }
     if (!achou || !pedidoTiny) {
       d.tentativas[itemId] = new Date().toISOString();
+      d.motivos[itemId] = vistos.length ? vistos.join('; ') : 'nenhum pedido do ML com so este anuncio nos ultimos 30 dias';
       r.semPedidoNoTiny++;
       continue;
     }
@@ -250,6 +324,7 @@ export async function atualizarVinculos(
     const antes = d.porItem[itemId];
     if (antes) r.conferidos++; else r.novos++;
     d.porItem[itemId] = { itemId, produtoId: achou.id, sku, descricao: achou.descricao, custo, pedidoTiny, verificadoEm: new Date().toISOString(), origem: 'pedido' };
+    delete d.motivos[itemId];
     delete d.tentativas[itemId];
     if ((r.novos + r.conferidos) % 25 === 0) salvar(d);
   }
@@ -268,7 +343,7 @@ export function agendarVinculos(
   linhas: LinhaDePedido[],
   itemIds: string[],
   aoTerminar: (mudou: boolean) => void | Promise<void>,
-  opcoes: { forcar?: boolean; skuConhecido?: (sku: string | null) => boolean } = {},
+  opcoes: { forcar?: boolean; skuConhecido?: (sku: string | null) => boolean; custoDoSku?: (sku: string | null) => number | null } = {},
 ): boolean {
   if (rodando) return false;
   if (!opcoes.forcar && Date.now() - ultimaRodada < SEIS_HORAS) return false;
@@ -279,7 +354,7 @@ export function agendarVinculos(
     try {
       // v90: primeiro a tela de Anuncios do Tiny (fonte principal); os pedidos so completam o que faltar
       const a = await atualizarPelosAnuncios({ skuConhecido: opcoes.skuConhecido });
-      const r = await atualizarVinculos(linhas, itemIds, { skuConhecido: opcoes.skuConhecido });
+      const r = await atualizarVinculos(linhas, itemIds, { skuConhecido: opcoes.skuConhecido, custoDoSku: opcoes.custoDoSku });
       mudou = a.mudou || r.novos + r.conferidos > 0;
       ultimoErro = null;
     } catch (err: any) {

@@ -9,7 +9,7 @@ import { chaveSku, emparelhar, obterCustos } from '../core/custos';
 import { lacunasParaCsv, margemDaVenda } from '../core/margem';
 import { montarFila, resumirFila } from '../core/filaRecriacao';
 import { getMargem, obterSkusDosAnuncios, reaplicarVinculos, refreshMargem } from '../core/margemScan';
-import { importarPlanilhaAnuncios, obterVinculos, statusVinculos } from '../core/vinculosTiny';
+import { importarPlanilhaAnuncios, obterMotivos, obterVinculos, statusVinculos } from '../core/vinculosTiny';
 import { amostraAnunciosTiny } from '../tiny/tinyClient';
 import { obterDiagnostico, remontarComCustosManuais } from '../core/diagnosticoCustos';
 import { lerReais, listarManuais, removerManual, salvarManual } from '../core/custosManuais';
@@ -463,7 +463,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
     const m = getMargem();
     const linha = (id: string) => {
       const a = m?.anuncios.find((x) => x.itemId === id);
-      return { itemId: id, skuNoAnuncio: a?.skuDoMl ?? null, vinculo: vinculos[id] ?? null, skuUsado: a?.sku ?? null, estado: a?.estado ?? null, custo: a?.custo ?? null };
+      return { itemId: id, skuNoAnuncio: a?.skuDoMl ?? null, vinculo: vinculos[id] ?? null, motivoSemVinculo: obterMotivos()[id] ?? null, skuUsado: a?.sku ?? null, estado: a?.estado ?? null, custo: a?.custo ?? null };
     };
     if (itemId) return linha(itemId.trim().toUpperCase());
     return {
