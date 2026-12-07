@@ -491,7 +491,8 @@ export async function refreshDiagnostico(): Promise<DiagnosticoCustos> {
   const margem = atual && idadeH < 6 ? atual : await refreshMargem();
   const vendas7 = new Map(margem.anuncios.map((a) => [a.itemId, a.unidadesD7 ?? 0]));
   const [produtos, impostos, detalhes] = await Promise.all([listarProdutos(5000), impostosComCache(true), buscarDetalhes(idsDoTop(margem), vendas7)]);
-  entradas = { margem, produtos, detalhes };
+  // v92: os vinculos do Tiny podem ter chegado enquanto o catalogo era lido; usa a margem mais nova.
+  entradas = { margem: getMargem() ?? margem, produtos, detalhes };
   cache = montar(impostos);
   logger.info(`[CUSTOS] diagnostico: ${cache.cobertura.coberturaPorFaturamento}% do faturamento com custo; impostos ${cache.impostos.disponivel ? 'ok' : 'indisponivel'}.`);
   return cache;
@@ -503,6 +504,12 @@ export async function refreshDiagnostico(): Promise<DiagnosticoCustos> {
  */
 export async function obterDiagnostico(forcar = false): Promise<DiagnosticoCustos> {
   if (forcar || !cache || !entradas) return refreshDiagnostico();
+  // v92: a margem mudou depois do ultimo diagnostico (ex.: vinculos do Tiny chegaram): remonta sem ir ao ML de novo.
+  const atual = getMargem();
+  if (atual && atual !== entradas.margem) {
+    entradas = { ...entradas, margem: atual };
+    cache = montar(await impostosComCache());
+  }
   // v56: sem imposto (backup somando, fora do ar ou recusando), pergunta de novo ao backup. Barato: o
   // resultado de falha fica 5 min em cache.
   if (!cache.impostos.disponivel) cache = montar(await impostosComCache(cache.impostos.calculando));
