@@ -8,7 +8,7 @@ import { bancoDisponivel, ultimasFotosDoAnuncio } from '../db/banco';
 import { obterAcompanhamento } from '../core/promocoesAcompanhamentoConsulta';
 import { config } from '../config';
 import { obterAuto, rodarAuto, salvarRegras, zerarSimulacao } from '../core/promocoesAuto';
-import { AdesaoBloqueada, aderir, lerHistoricoAdesoes, listarPromocoes, simularAdesao } from '../core/promocoesAdesao';
+import { AdesaoBloqueada, aderir, historicoParaPainel, lerHistoricoAdesoes, listarPromocoes, simularAdesao } from '../core/promocoesAdesao';
 
 /**
  * v35: propostas de promocao do ML. v39: adesao pelo painel (simular / aderir).
@@ -148,6 +148,9 @@ export async function promocoesRoutes(app: FastifyInstance): Promise<void> {
   app.get('/debug/promocoes-adesoes', async () => ({ escritaHabilitada: config.promocoesEnabled, items: lerHistoricoAdesoes().slice(0, 20) }));
 
   app.get('/api/promocoes/adesoes', async () => ({ escritaHabilitada: config.promocoesEnabled, items: lerHistoricoAdesoes() }));
+
+  /** v85: historico de adesoes para a aba (painel e automatica, aceitas e recusadas, vendas desde entao). */
+  app.get('/api/promocoes/historico', async () => historicoParaPainel());
 
   /** v64: adesao automatica. Regras, ultimas rodadas e a conta de "quanto teria ganhado" no modo simular. */
   app.get('/api/promocoes/auto', async () => obterAuto());

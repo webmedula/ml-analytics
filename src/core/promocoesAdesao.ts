@@ -4,7 +4,9 @@ import path from 'node:path';
 import { config } from '../config';
 import { logger } from '../logger';
 import { getItemBasico, getItemPromotionsRaw, getSalePriceRaw, joinPromotion, MlApiError, parsePrecoDeVenda } from '../ml/mlClient';
-import { marcarAderida, normalizarPromocao, PromocaoAtiva } from './promocoes';
+import { getPromocoes, marcarAderida, normalizarPromocao, PromocaoAtiva, type LinhaPromocao } from './promocoes';
+import { diaBrasilia, paraIso } from './promocoesAcompanhamento';
+import { bancoDisponivel, unidadesDoAnuncioNoPeriodo } from '../db/banco';
 
 /**
  * ADERIR A UMA PROMOCAO DO MERCADO LIVRE (v39, trazido do ml-actions v22).
@@ -186,6 +188,44 @@ export interface SimulacaoAdesao {
   avisos: string[];
   simuladoEm: string;
   escritaHabilitada: boolean;
+  /** v85: a conta da aba (antes x na promocao), guardada no historico ao aderir */
+  conta: ContaDaAdesao;
+}
+
+/** v85: o que a aba mostrava para esta promocao na hora da adesao. */
+export interface ContaDaAdesao {
+  precoAntes: number | null;
+  voceRecebeAntes: number | null;
+  voceRecebe: number | null;
+  /** voceRecebe - voceRecebeAntes. null quando o preco aderido nao e o que a aba calculou. */
+  diferencaPorVenda: number | null;
+  inicio: string | null;
+  fim: string | null;
+}
+
+/**
+ * v85: acha na varredura a linha da promocao e devolve a conta dela. PURA.
+ * Se o preco aderido for diferente do proposto (preco digitado a mao), o "a mais por venda" da aba
+ * nao vale para ele: fica null, mas o preco e o "recebia antes" continuam.
+ */
+export function contaDoCache(
+  linhas: LinhaPromocao[],
+  itemId: string,
+  promo: Pick<PromocaoDoAnuncio, 'tipo' | 'promocaoId' | 'inicio' | 'fim'>,
+  precoFinal: number | null,
+): ContaDaAdesao {
+  const doAnuncio = linhas.filter((l) => l.itemId === itemId && l.tipo === promo.tipo);
+  const l = (promo.promocaoId ? doAnuncio.find((x) => x.promocaoId === promo.promocaoId) : null) ?? (doAnuncio.length === 1 ? doAnuncio[0] : null);
+  if (!l) return { precoAntes: null, voceRecebeAntes: null, voceRecebe: null, diferencaPorVenda: null, inicio: promo.inicio, fim: promo.fim };
+  const mesmoPreco = precoFinal == null || l.precoProposto == null || Math.abs(precoFinal - l.precoProposto) < 0.015;
+  return {
+    precoAntes: l.precoAtual ?? null,
+    voceRecebeAntes: l.voceRecebeHoje ?? null,
+    voceRecebe: mesmoPreco ? l.voceRecebe ?? null : null,
+    diferencaPorVenda: mesmoPreco ? l.diferencaPorVenda ?? null : null,
+    inicio: promo.inicio ?? l.inicio ?? null,
+    fim: promo.fim ?? l.fim ?? null,
+  };
 }
 
 const TTL_MS = 30 * 60 * 1000;
@@ -249,6 +289,7 @@ export async function simularAdesao(
     avisos,
     simuladoEm: new Date().toISOString(),
     escritaHabilitada: config.promocoesEnabled,
+    conta: contaDoCache(getPromocoes()?.itens ?? [], id, promo, precoFinal),
   };
   simulacoes.set(sim.token, sim);
   logger.info(`[PROMOCAO] Simulacao ${sim.token}: ${id} ${promo.tipo} ${promo.promocaoId ?? ''} ${JSON.stringify(corpo)}`);
@@ -269,6 +310,8 @@ export interface RegistroAdesao {
   origem?: 'painel' | 'automatico';
   respostaMl: unknown;
   erro: string | null;
+  /** v85: preco e "voce recebe" antes x na promocao (ausente em registro antigo) */
+  conta?: ContaDaAdesao;
 }
 
 export function lerHistoricoAdesoes(): RegistroAdesao[] {
@@ -294,7 +337,7 @@ export async function aderir(token: string, origem: 'painel' | 'automatico' = 'p
   if (!sim) throw new AdesaoBloqueada('Simulacao expirada ou inexistente. Simule de novo.');
   simulacoes.delete(token); // um token, uma adesao: clique duplo nao vira dois POST
 
-  const base = { quando: new Date().toISOString(), origem, itemId: sim.itemId, titulo: sim.titulo, tipo: sim.promocao.tipo, promocaoId: sim.promocao.promocaoId, nome: sim.promocao.nome, corpo: sim.corpo, precoFinal: sim.precoFinal };
+  const base = { quando: new Date().toISOString(), origem, itemId: sim.itemId, titulo: sim.titulo, tipo: sim.promocao.tipo, promocaoId: sim.promocao.promocaoId, nome: sim.promocao.nome, corpo: sim.corpo, precoFinal: sim.precoFinal, conta: sim.conta };
   const corpos = [sim.corpo, ...(sim.alternativas ?? [])];
   const tentativas: { corpo: Record<string, unknown>; resposta: unknown }[] = [];
   let ultimoErro: any = null;
@@ -326,4 +369,93 @@ export async function aderir(token: string, origem: 'painel' | 'automatico' = 'p
     logger.warn(`[PROMOCAO] ML recusou a adesao de ${sim.itemId}: ${r.erro}`);
     return r;
   }
+}
+
+// ------------------------------------------------------------------ historico no painel (v85)
+
+export interface LinhaHistorico {
+  quando: string;
+  origem: 'painel' | 'automatico';
+  itemId: string;
+  titulo: string | null;
+  tipo: string;
+  nome: string | null;
+  precoFinal: number | null;
+  precoAntes: number | null;
+  diferencaPorVenda: number | null;
+  fim: string | null;
+  aceita: boolean;
+  erro: string | null;
+  /** vendas do anuncio desde a adesao (ate o fim da promocao), do banco local */
+  vendasDesde: number | null;
+  /** vendasDesde x diferencaPorVenda */
+  ganhoDesde: number | null;
+}
+
+export interface HistoricoAdesoes {
+  aceitas: number;
+  automaticas: number;
+  recusadas: number;
+  ganhoDesde: number;
+  linhas: LinhaHistorico[];
+}
+
+/** Monta o historico da aba. PURA: recebe a funcao que conta as vendas. */
+export function montarHistorico(
+  registros: RegistroAdesao[],
+  vendas: ((itemId: string, de: string, ate: string) => number) | null,
+  agoraMs = Date.now(),
+): HistoricoAdesoes {
+  const linhas: LinhaHistorico[] = registros.map((r) => {
+    const aceita = r.status === 'sucesso';
+    const dif = r.conta?.diferencaPorVenda ?? null;
+    let vendasDesde: number | null = null;
+    if (aceita && vendas) {
+      const ini = Math.max(Date.parse(r.quando), Date.parse(paraIso(r.conta?.inicio ?? null) ?? '') || 0);
+      const fimMs = Date.parse(paraIso(r.conta?.fim ?? null) ?? '');
+      const ate = Math.min(agoraMs, Number.isFinite(fimMs) ? fimMs : agoraMs);
+      if (Number.isFinite(ini) && ate >= ini) {
+        try {
+          vendasDesde = vendas(r.itemId, diaBrasilia(ini), diaBrasilia(ate));
+        } catch {
+          vendasDesde = null;
+        }
+      } else vendasDesde = 0;
+    }
+    return {
+      quando: r.quando,
+      origem: r.origem ?? 'painel',
+      itemId: r.itemId,
+      titulo: r.titulo,
+      tipo: r.tipo,
+      nome: r.nome,
+      precoFinal: r.precoFinal,
+      precoAntes: r.conta?.precoAntes ?? null,
+      diferencaPorVenda: dif,
+      fim: r.conta?.fim ?? null,
+      aceita,
+      erro: r.erro,
+      vendasDesde,
+      ganhoDesde: vendasDesde != null && dif != null ? r2(vendasDesde * dif) : null,
+    };
+  });
+  const ok = linhas.filter((l) => l.aceita);
+  return {
+    aceitas: ok.length,
+    automaticas: ok.filter((l) => l.origem === 'automatico').length,
+    recusadas: linhas.length - ok.length,
+    ganhoDesde: r2(ok.reduce((t, l) => t + (l.ganhoDesde ?? 0), 0)),
+    linhas,
+  };
+}
+
+export function historicoParaPainel(): HistoricoAdesoes {
+  const banco = (() => {
+    try {
+      return bancoDisponivel();
+    } catch {
+      return false;
+    }
+  })();
+  return montarHistorico(lerHistoricoAdesoes(), banco ? unidadesDoAnuncioNoPeriodo : null);
 }

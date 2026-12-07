@@ -1,5 +1,9 @@
 # tiny-analytics
 
+> **v85 (2026-12-07):** aba Promoções ganha o bloco **"Histórico de adesões"**: cada promoção em que o sistema entrou, pelo botão Participar ou pela adesão automática, com data, anúncio, promoção, preço antes e na promoção, quanto rende a mais por venda, vendas desde a adesão e se o ML aceitou ou recusou (com o motivo). Filtros: todas, automáticas, pelo botão, recusadas. Rota nova `GET /api/promocoes/historico`. O registro (`data/promocoes-adesoes.json`) passa a guardar a conta da aba na hora da adesão (`conta`); adesões anteriores ficam sem ela.
+
+> **v84 (2026-12-06):** botão **"Perguntar à IA"** no pé do menu lateral (`mcs-menu.js` v2.1.1; visual no `mcs-tema.css`). Abre ao lado o chat do Gerente IA, que sabe em que tela você está, explica a tela e dá dicas com os dados. Login do chat = e-mail e senha da Central de Ocorrências. Nada muda no funcionamento deste serviço.
+
 > **v75 (2026-12-05):** radar de produtos — **YouTube** como fonte de procura. Para os 5 produtos mais vendidos de cada tema, busca
 > os vídeos publicados nos últimos 30 dias no Brasil (YouTube Data API v3, oficial) e soma as visualizações dos 10 mais vistos.
 > Com 1.000+ visualizações conta como mais uma fonte e soma até 15 pontos; a aba ganha a coluna "YouTube (30 dias)" com link para o
