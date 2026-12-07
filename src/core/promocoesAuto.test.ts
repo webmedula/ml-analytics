@@ -106,3 +106,34 @@ describe('simulacao', () => {
     expect([...s]).toEqual(['a']);
   });
 });
+
+describe('v88: anuncio sem promocao ativa', () => {
+  // Caso real (print de 2026-12-07): lanterna MB a R$ 189,99, sem promocao, quatro propostas que reduzem.
+  const base = { itemId: 'MLB4499382944', titulo: 'Lanterna MB', situacao: 'proposta', precoAtual: 189.99, voceRecebeHoje: 140, statusAnuncio: 'active', semEfeito: false };
+  const L = [
+    { ...base, tipo: 'SMART_LIGHTNING', promocaoId: 'P-R1', precoProposto: 166, voceRecebe: 125.82, diferencaPorVenda: -14.18, fim: null },
+    { ...base, tipo: 'SMART_LIGHTNING', promocaoId: 'P-R2', precoProposto: 166.19, voceRecebe: 124, diferencaPorVenda: -16, fim: null },
+    { ...base, tipo: 'SELLER_CAMPAIGN', promocaoId: 'C-NOV', precoProposto: 180.49, voceRecebe: 136.58, diferencaPorVenda: -3.42, fim: '2026-12-09T23:59:59' },
+    { ...base, tipo: 'DEAL', promocaoId: 'P-LIQ', precoProposto: 180.49, voceRecebe: 136.58, diferencaPorVenda: -3.42, fim: '2026-12-13T23:59:59' },
+  ] as any[];
+  const r = { ...REGRAS_PADRAO, ligado: true, semPromocao: true };
+
+  it('desligado: nao entra (reduz o que recebe)', () => {
+    expect(escolherAdesoes(L, { ...r, semPromocao: false }).escolhas).toHaveLength(0);
+  });
+  it('ligado: entra na que deixa recebendo mais; empate vai para a que dura mais', () => {
+    const { escolhas } = escolherAdesoes(L, r);
+    expect(escolhas.map((e) => e.linha.promocaoId)).toEqual(['P-LIQ']);
+    expect(escolhas[0].motivo).toContain('anuncio sem promocao');
+  });
+  it('anuncio que ja tem promocao ativa: regra nao vale', () => {
+    const comAtiva = [...L, { ...base, tipo: 'SMART', promocaoId: 'P-AT', situacao: 'ativa', precoProposto: 185, diferencaPorVenda: 0 }];
+    expect(escolherAdesoes(comAtiva as any, r).escolhas).toHaveLength(0);
+  });
+  it('respeita desconto maximo e lucro minimo', () => {
+    expect(escolherAdesoes(L, { ...r, descontoMaxPct: 3 }).pulados).toEqual({ 'sem promocao: desconto acima do maximo': 1 });
+    const comCusto = L.map((l) => ({ ...l, lucroPorVenda: 10 }));
+    expect(escolherAdesoes(comCusto, r).escolhas).toHaveLength(0);
+    expect(escolherAdesoes(L.map((l) => ({ ...l, daPrejuizo: true })), r).escolhas).toHaveLength(0);
+  });
+});

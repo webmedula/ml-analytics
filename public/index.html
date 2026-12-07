@@ -1030,6 +1030,7 @@ async function salvarRegrasAuto() {
     promoAuto = await apiPost('/api/promocoes/auto', {
       ganhoMinimo: v('autoGanho').value, relampago: v('autoRelampago').checked,
       aceitarComDesconto: v('autoDesconto').checked, margemMinimaPct: v('autoMargem').value, maxPorRodada: v('autoTeto').value,
+      semPromocao: v('autoSemPromo').checked, descontoMaxPct: v('autoDescMax').value,
     });
     renderAuto();
   } catch (e) { alert('Não salvou: ' + e.message); }
@@ -1058,6 +1059,8 @@ const MOTIVO_PULO = {
   'tipo que o sistema nao sabe aderir': 'tipo que o sistema não sabe aderir', 'anuncio nao esta ativo': 'anúncio não está ativo', 'sem conta do quanto recebe': 'sem a conta do quanto recebe',
   'da prejuizo': 'dá prejuízo', 'relampago desligada nas regras': 'relâmpago desligada nas regras', 'reduz o que voce recebe e nao tem custo cadastrado': 'reduz o que você recebe e não tem custo no Tiny',
   'lucro abaixo da margem minima': 'lucro abaixo da margem mínima',
+  'ganho abaixo do minimo': 'ganho abaixo do mínimo', 'reduz o que voce recebe': 'reduz o que você recebe', 'o ML recusou ha pouco': 'o ML recusou há pouco',
+  'sem promocao: desconto acima do maximo': 'sem promoção, mas o desconto passa do máximo', 'sem promocao: lucro abaixo da margem minima': 'sem promoção, mas o lucro fica abaixo do mínimo',
 };
 function resultadoRodada(a) {
   if (a.rodando) return '<div class="insight" style="margin:8px 0">⏳ Rodando agora… Com o Aderir sozinho ligado, cada adesão relê a oferta no ML, então pode levar alguns minutos. Esta tela atualiza sozinha.</div>';
@@ -1138,11 +1141,13 @@ function renderAuto() {
 
   // Regras
   h += '<details style="margin-top:8px"><summary class="muted">Regras: adere quando rende pelo menos ' + fmtMoney(r.ganhoMinimo) + ' a mais por venda' +
-      (r.aceitarComDesconto ? ', ou quando reduz mas o lucro fica acima de ' + r.margemMinimaPct + '% do preço' : '') + (r.relampago ? '' : ', sem relâmpago') + '</summary>' +
+      (r.aceitarComDesconto ? ', ou quando reduz mas o lucro fica acima de ' + r.margemMinimaPct + '% do preço' : '') +
+      (r.semPromocao ? '; anúncio sem promoção entra na que mais rende (desconto até ' + r.descontoMaxPct + '%)' : '') + (r.relampago ? '' : ', sem relâmpago') + '</summary>' +
     '<div class="row" style="margin:8px 0;gap:14px;flex-wrap:wrap">' +
       '<label class="muted">Ganho mínimo por venda R$ <input id="autoGanho" class="txt" style="width:70px" value="' + String(r.ganhoMinimo).replace('.', ',') + '"></label>' +
       '<label class="muted"><input type="checkbox" id="autoRelampago"' + (r.relampago ? ' checked' : '') + '> incluir relâmpago (reserva o estoque mínimo)</label>' +
       '<label class="muted"><input type="checkbox" id="autoDesconto"' + (r.aceitarComDesconto ? ' checked' : '') + '> aceitar promoção que reduz o que recebo, se o lucro for ≥ <input id="autoMargem" class="txt" style="width:45px" value="' + r.margemMinimaPct + '">% do preço (só com custo no Tiny)</label>' +
+      '<label class="muted"><input type="checkbox" id="autoSemPromo"' + (r.semPromocao ? ' checked' : '') + '> anúncio <b>sem nenhuma promoção</b>: entrar na proposta que deixa você recebendo mais, mesmo que reduza um pouco, com desconto de até <input id="autoDescMax" class="txt" style="width:45px" value="' + (r.descontoMaxPct ?? 15) + '">% (com custo no Tiny, respeita também o lucro mínimo de ' + r.margemMinimaPct + '%)</label>' +
       '<label class="muted">No máximo <input id="autoTeto" class="txt" style="width:45px" value="' + r.maxPorRodada + '"> adesões por rodada</label>' +
       '<button class="secondary" onclick="salvarRegrasAuto()">Salvar regras</button>' +
     '</div><div class="muted">Nunca adere: promoção que dá prejuízo, que não muda o preço, anúncio pausado, anúncio que já tem promoção programada. Uma promoção por anúncio, a que mais rende. Antes de aderir, relê a oferta no ML e desiste se o preço tiver piorado.</div></details>';
