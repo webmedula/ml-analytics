@@ -7,7 +7,7 @@ import { logger } from '../logger';
 import { bancoDisponivel, ultimasFotosDoAnuncio } from '../db/banco';
 import { obterAcompanhamento } from '../core/promocoesAcompanhamentoConsulta';
 import { config } from '../config';
-import { obterAuto, rodarAuto, salvarRegras, zerarSimulacao } from '../core/promocoesAuto';
+import { obterAuto, rodarAutoEmSegundoPlano, salvarRegras, zerarSimulacao } from '../core/promocoesAuto';
 import { AdesaoBloqueada, aderir, historicoParaPainel, lerHistoricoAdesoes, listarPromocoes, simularAdesao } from '../core/promocoesAdesao';
 
 /**
@@ -161,11 +161,17 @@ export async function promocoesRoutes(app: FastifyInstance): Promise<void> {
     return { ...obterAuto(), regras };
   });
 
-  /** v64: roda agora com o cache atual (sem esperar a proxima varredura). */
+  /**
+   * v64: roda agora com o cache atual (sem esperar a proxima varredura).
+   * v87: responde na hora e a rodada segue em segundo plano. Com "Aderir sozinho" ligado, cada adesao
+   * rele a oferta no ML; esperar tudo estourava o tempo do proxy e o botao parecia nao fazer nada.
+   * O painel acompanha por GET /api/promocoes/auto (rodando, naoRodou, falhou, rodadas[0]).
+   */
   app.post('/api/promocoes/auto/rodar', async (_req, reply) => {
     if (semMl(reply)) return;
-    const rodada = await rodarAuto('manual');
-    return { rodada, ...obterAuto() };
+    rodarAutoEmSegundoPlano();
+    reply.code(202);
+    return obterAuto();
   });
 
   app.post('/api/promocoes/auto/zerar-simulacao', async () => {

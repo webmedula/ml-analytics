@@ -247,7 +247,7 @@ function gravarEstado(e: EstadoAuto): void {
 
 export function obterAuto() {
   const { simuladas: _s, ...e } = lerEstado();
-  return { ...e, rodadas: e.rodadas.slice(0, 20), vantagem: vantagemDaSimulacao(), escritaHabilitada: config.promocoesEnabled, rodando: !!emAndamento };
+  return { ...e, rodadas: e.rodadas.slice(0, 20), vantagem: vantagemDaSimulacao(), escritaHabilitada: config.promocoesEnabled, rodando: !!emAndamento, naoRodou, falhou };
 }
 
 export function salvarRegras(entrada: unknown): RegrasAuto {
@@ -408,6 +408,18 @@ export function recusadasRecentes(rodadas: RodadaAuto[], agoraMs: number, horas 
 // ------------------------------------------------------------------ rodada
 
 let emAndamento: Promise<RodadaAuto | null> | null = null;
+/** v87: por que a ultima chamada nao rodou (chaves desligadas, sem varredura, ML desconectado). */
+let naoRodou: { quando: string; motivo: string } | null = null;
+let falhou: { quando: string; erro: string } | null = null;
+
+/** v87: dispara a rodada sem esperar (o "Rodar agora" acompanha pelo GET). */
+export function rodarAutoEmSegundoPlano(): void {
+  falhou = null;
+  rodarAuto('manual').catch((err) => {
+    falhou = { quando: new Date().toISOString(), erro: String(err?.message || err) };
+    logger.warn('[PROMO-AUTO] Falha na rodada manual:', err?.message || err);
+  });
+}
 
 export function rodarAuto(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | null> {
   if (emAndamento) return emAndamento;
@@ -420,9 +432,15 @@ export function rodarAuto(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto |
 async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | null> {
   const estado = lerEstado();
   const r = estado.regras;
-  if (!r.simular && !r.ligado) return null;
+  const parar = (motivo: string) => {
+    naoRodou = { quando: new Date().toISOString(), motivo };
+    return null;
+  };
+  if (!r.simular && !r.ligado) return parar('A Simulação e o Aderir sozinho estão desligados: ligue um dos dois.');
   const cache = getPromocoes();
-  if (!cache || !getMlAuthStatus().authenticated) return null;
+  if (!cache) return parar('Ainda não há varredura de promoções. Clique em atualizar a lista e rode de novo quando ela terminar.');
+  if (!getMlAuthStatus().authenticated) return parar('O Mercado Livre está desconectado. Conecte de novo e rode outra vez.');
+  naoRodou = null;
 
   const linhas: Linha[] = comLucro(cache.itens, getFichas());
   const { escolhas, pulados } = escolherAdesoes(linhas, r, recusadasRecentes(estado.rodadas, Date.now()));

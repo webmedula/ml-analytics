@@ -1,5 +1,7 @@
 # tiny-analytics
 
+> **v87 (2026-12-07):** conserta o **"Rodar agora"** da Adesão automática. Antes o botão esperava a rodada inteira; com o Aderir sozinho ligado isso passava do tempo do proxy e nada aparecia. Agora `POST /api/promocoes/auto/rodar` responde na hora (202), a rodada segue no servidor e o painel mostra "Rodando…" e atualiza a cada 3 s. Ao terminar mostra o resultado da última rodada (adesões, recusas, simuladas e por que as outras ficaram de fora) ou o motivo de não ter rodado (chaves desligadas, sem varredura, ML desconectado). `GET /api/promocoes/auto` ganha `naoRodou` e `falhou`.
+
 > **v85 (2026-12-07):** aba Promoções ganha o bloco **"Histórico de adesões"**: cada promoção em que o sistema entrou, pelo botão Participar ou pela adesão automática, com data, anúncio, promoção, preço antes e na promoção, quanto rende a mais por venda, vendas desde a adesão e se o ML aceitou ou recusou (com o motivo). Filtros: todas, automáticas, pelo botão, recusadas. Rota nova `GET /api/promocoes/historico`. O registro (`data/promocoes-adesoes.json`) passa a guardar a conta da aba na hora da adesão (`conta`); adesões anteriores ficam sem ela.
 
 > **v84 (2026-12-06):** botão **"Perguntar à IA"** no pé do menu lateral (`mcs-menu.js` v2.1.1; visual no `mcs-tema.css`). Abre ao lado o chat do Gerente IA, que sabe em que tela você está, explica a tela e dá dicas com os dados. Login do chat = e-mail e senha da Central de Ocorrências. Nada muda no funcionamento deste serviço.
