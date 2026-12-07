@@ -4,7 +4,15 @@ import { listarManuais } from './custosManuais';
 import { getItemsSkus, getSalesByItem, getSellerItemIds } from '../ml/mlClient';
 import { logger } from '../logger';
 import { chaveSku } from './custos';
-import { agendarVinculos, obterVinculos, statusVinculos, type StatusVinculos } from './vinculosTiny';
+import { agendarVinculos, obterVinculos, statusVinculos, unidadesPorVariacao, vinculoDoAnuncio, type StatusVinculos, type VinculoTiny } from './vinculosTiny';
+
+/** v93: unidades vendidas por anuncio#variacao na ultima varredura (pesa o custo de anuncios com variacoes). */
+let unidadesVar = new Map<string, number>();
+
+/** v93: o vinculo do anuncio, juntando as variacoes quando houver. */
+function vinculoPara(itemId: string, vinculos: Record<string, VinculoTiny>, custos: Record<string, number>, semCusto: Set<string>) {
+  return vinculoDoAnuncio(itemId, vinculos, unidadesVar, (v) => classificarComVinculo(null, v, custos, semCusto).custo);
+}
 
 /**
  * Varredura que junta anuncio (ML), custo (Tiny) e venda (ML) num unico mapa.
@@ -80,7 +88,7 @@ export async function reaplicarVinculos(): Promise<ResultadoMargem | null> {
   const manuais = listarManuais();
   const anuncios = cache.anuncios.map((a) => {
     const skuDoMl = a.skuDoMl !== undefined ? a.skuDoMl : a.sku;
-    const c = classificarComVinculo(skuDoMl, vinculos[a.itemId], custos.custos, semCusto);
+    const c = classificarComVinculo(skuDoMl, vinculoPara(a.itemId, vinculos, custos.custos, semCusto), custos.custos, semCusto);
     return comCustoManual({ ...a, ...c, skuDoMl, estadoTiny: undefined, custoTiny: undefined, custoOrigem: undefined }, manuais);
   });
   cache = { ...cache, anuncios, resumo: resumirLacunas(anuncios), vinculos: { ...statusVinculos(), usados: anuncios.filter((a) => a.vinculadoNoTiny).length } };
@@ -100,11 +108,12 @@ export async function refreshMargem(maxAnuncios = 500, dias = 30, forcarVinculos
   const semCusto = new Set(custos.semCusto);
   const manuais = listarManuais();
   const vinculos = obterVinculos();
+  unidadesVar = unidadesPorVariacao(linhas);
   const anuncios: LacunaDoAnuncio[] = [];
 
   for (const [itemId, info] of skus.entries()) {
     // v66: o custo e o do produto VINCULADO ao anuncio no Tiny, nao o do SKU escrito no anuncio
-    const { estado, custo, sku, vinculadoNoTiny } = classificarComVinculo(info.sku, vinculos[itemId], custos.custos, semCusto);
+    const { estado, custo, sku, vinculadoNoTiny } = classificarComVinculo(info.sku, vinculoPara(itemId, vinculos, custos.custos, semCusto), custos.custos, semCusto);
     const v = porItem.get(itemId);
     // Liquido = bruto - comissao - frete. O mesmo numero que a aba Desempenho usa; margem so
     // acrescenta a mercadoria. Manter a conta em UM lugar evita dois "liquidos" diferentes no painel.

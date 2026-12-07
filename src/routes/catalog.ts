@@ -463,7 +463,7 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
     const m = getMargem();
     const linha = (id: string) => {
       const a = m?.anuncios.find((x) => x.itemId === id);
-      return { itemId: id, skuNoAnuncio: a?.skuDoMl ?? null, vinculo: vinculos[id] ?? null, motivoSemVinculo: obterMotivos()[id] ?? null, skuUsado: a?.sku ?? null, estado: a?.estado ?? null, custo: a?.custo ?? null };
+      return { itemId: id, skuNoAnuncio: a?.skuDoMl ?? null, vinculo: vinculos[id] ?? null, variacoes: Object.values(vinculos).filter((v) => v.itemId.startsWith(id + '#')), motivoSemVinculo: obterMotivos()[id] ?? null, skuUsado: a?.sku ?? null, estado: a?.estado ?? null, custo: a?.custo ?? null };
     };
     if (itemId) return linha(itemId.trim().toUpperCase());
     return {
