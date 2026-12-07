@@ -8,8 +8,9 @@ import { calcularReposicao } from '../core/replenishmentScan';
 import { chaveSku, emparelhar, obterCustos } from '../core/custos';
 import { lacunasParaCsv, margemDaVenda } from '../core/margem';
 import { montarFila, resumirFila } from '../core/filaRecriacao';
-import { getMargem, obterSkusDosAnuncios, refreshMargem } from '../core/margemScan';
-import { obterVinculos, statusVinculos } from '../core/vinculosTiny';
+import { getMargem, obterSkusDosAnuncios, reaplicarVinculos, refreshMargem } from '../core/margemScan';
+import { importarPlanilhaAnuncios, obterVinculos, statusVinculos } from '../core/vinculosTiny';
+import { amostraAnunciosTiny } from '../tiny/tinyClient';
 import { obterDiagnostico, remontarComCustosManuais } from '../core/diagnosticoCustos';
 import { lerReais, listarManuais, removerManual, salvarManual } from '../core/custosManuais';
 import { lucroDaVenda, obterFichas, refreshFichas } from '../core/lucro';
@@ -430,6 +431,25 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
    * v66: produto do Tiny vinculado a cada anuncio (descoberto pelos pedidos). ?itemId=MLB... mostra um so;
    * ?refazer=1 manda procurar de novo agora (em segundo plano).
    */
+  /** v90: primeira pagina crua de /anuncios no Tiny (para conferir o formato da API em producao). */
+  app.get('/debug/tiny-anuncios', async () => ({ status: statusVinculos(), amostra: await amostraAnunciosTiny() }));
+
+  /**
+   * v90: importa a planilha exportada da tela Cadastros > Anuncios do Tiny (CSV). Corpo: { texto }.
+   * Serve quando a API de anuncios do Tiny nao responde.
+   */
+  app.post('/api/custos/vinculos/planilha', async (req, reply) => {
+    const b = (req.body ?? {}) as { texto?: string };
+    try {
+      const r = importarPlanilhaAnuncios(String(b.texto ?? ''));
+      await reaplicarVinculos();
+      return { ...r, diagnostico: await obterDiagnostico().catch(() => null) };
+    } catch (err: any) {
+      reply.code(400);
+      return { mensagem: err?.message || 'Nao foi possivel ler a planilha.' };
+    }
+  });
+
   app.get('/debug/vinculos-tiny', async (req, reply) => {
     const { itemId, refazer } = req.query as { itemId?: string; refazer?: string };
     if (refazer === '1') {

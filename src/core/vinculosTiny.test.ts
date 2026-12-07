@@ -87,3 +87,63 @@ describe('classificarComVinculo', () => {
     expect(r).toMatchObject({ custo: 50, custoOrigem: 'manual' });
   });
 });
+
+import { aplicarAnuncios, lerPlanilhaAnuncios } from './vinculosTiny';
+import { normalizarAnuncioTiny } from '../tiny/tinyClient';
+import { listarSemVinculo } from './diagnosticoCustos';
+
+describe('v90: tela de Anuncios do Tiny', () => {
+  it('normaliza o anuncio da API com nomes variados', () => {
+    expect(normalizarAnuncioTiny({ idMapeamento: 9, identificador: 'mlb8111472092', sku: 'QDY1234B', produto: { id: 5, sku: 'QDY1234B', descricao: 'Motor' } }))
+      .toEqual({ itemId: 'MLB8111472092', idMapeamento: '9', skuNoAnuncio: 'QDY1234B', produto: { id: '5', sku: 'QDY1234B', descricao: 'Motor' } });
+    expect(normalizarAnuncioTiny({ id: 3, idAnuncio: 'MLB5506179293', sku: 'MCS5610', produto: null })?.produto).toBeNull();
+    expect(normalizarAnuncioTiny({ id: 3, sku: 'X' })).toBeNull();
+  });
+
+  it('le a planilha exportada (Identificador e SKU (produto))', () => {
+    const csv = '﻿Identificador;SKU;Título;SKU (produto);Preço\r\n' +
+      'MLB5663266137;2902-0071;Par Amortecedor;kitamor-2;59,99\r\n' +
+      'MLB5506179293;MCS5610;"Farol; Led";Não relacionado;119,99\r\n' +
+      'MLB6236081982;MLB6236081982;Lanterna;Produto relacionado sem SKU;25,99\r\n';
+    const r = lerPlanilhaAnuncios(csv);
+    expect(r.erro).toBeNull();
+    expect(r.anuncios).toEqual([
+      { itemId: 'MLB5663266137', skuNoAnuncio: '2902-0071', produto: { id: null, sku: 'kitamor-2', descricao: null } },
+      { itemId: 'MLB5506179293', skuNoAnuncio: 'MCS5610', produto: null },
+    ]);
+    expect(lerPlanilhaAnuncios('a;b\n1;2').erro).toMatch(/Identificador/);
+  });
+
+  it('a tela de Anuncios substitui o vinculo do pedido e marca "Nao relacionado"', () => {
+    const d = {
+      porItem: {
+        MLB1: { itemId: 'MLB1', produtoId: '1', sku: 'VELHO', descricao: null, custo: null, pedidoTiny: '9', verificadoEm: '', origem: 'pedido' as const },
+        MLB2: { itemId: 'MLB2', produtoId: '2', sku: 'PED', descricao: null, custo: null, pedidoTiny: '8', verificadoEm: '', origem: 'pedido' as const },
+        MLB3: { itemId: 'MLB3', produtoId: null, sku: 'PLAN', descricao: null, custo: null, pedidoTiny: null, verificadoEm: '', origem: 'planilha' as const },
+      },
+      tentativas: {}, atualizadoEm: null,
+    };
+    const r = aplicarAnuncios(d, [
+      { itemId: 'MLB1', skuNoAnuncio: 'MCS9029', produto: { id: '7', sku: 'MCS-LEDECOMMERCE-60', descricao: null } },
+      { itemId: 'MLB2', skuNoAnuncio: 'MCS9001', produto: null },
+    ], 'anuncios');
+    expect(r.arquivo.porItem.MLB1).toMatchObject({ sku: 'MCS-LEDECOMMERCE-60', origem: 'anuncios' });
+    expect(r.arquivo.porItem.MLB2).toBeUndefined();
+    expect(r.arquivo.naoRelacionados?.MLB2).toMatchObject({ skuNoAnuncio: 'MCS9001', origem: 'anuncios' });
+    expect(r.arquivo.porItem.MLB3.sku).toBe('PLAN');
+    expect([r.vinculados, r.naoRelacionados]).toEqual([1, 1]);
+    // pedidos nao refazem quem a tela de Anuncios ja decidiu
+    expect(pendentes(['MLB1', 'MLB2'], r.arquivo, new Map([['MLB1', ['1']], ['MLB2', ['2']]]))).toEqual([]);
+  });
+
+  it('lista quem vendeu sem produto ligado', () => {
+    const base = { titulo: 't', origemDoSku: null, estado: 'sem_sku' as const, custo: null };
+    const l = listarSemVinculo([
+      { ...base, itemId: 'MLB1', sku: 'A', liquido: 10, unidades: 1, vinculadoNoTiny: true },
+      { ...base, itemId: 'MLB2', sku: 'MCS9001', liquido: 50, unidades: 2 },
+      { ...base, itemId: 'MLB3', sku: null, liquido: 90, unidades: 3 },
+      { ...base, itemId: 'MLB4', sku: 'Z', liquido: 0, unidades: 0 },
+    ], { MLB2: {} });
+    expect(l.map((x) => [x.itemId, x.motivo])).toEqual([['MLB3', 'desconhecido'], ['MLB2', 'nao_relacionado']]);
+  });
+});
