@@ -162,6 +162,7 @@ export async function refreshMargem(maxAnuncios = 500, dias = 30, forcarVinculos
     forcar: forcarVinculos,
     skuConhecido: (s) => { const k = chaveSku(s); return !!k && conhecidos.has(k); },
     custoDoSku: (s) => { const k = chaveSku(s); return k && custos.custos[k] > 0 ? custos.custos[k] : null; },
+    todos: anuncios.map((a) => a.itemId),
   });
   logger.info(
     `[MARGEM] ${anuncios.length} anuncios; cobertura ${resultado.resumo.cobertura}% ` +

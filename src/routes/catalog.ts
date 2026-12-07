@@ -431,6 +431,35 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
    * v66: produto do Tiny vinculado a cada anuncio (descoberto pelos pedidos). ?itemId=MLB... mostra um so;
    * ?refazer=1 manda procurar de novo agora (em segundo plano).
    */
+  /**
+   * v95: busca qualquer anuncio ativo na lista de custos (MLB, SKU ou parte do titulo) e mostra de onde veio o custo.
+   * Sem ?q= devolve os 100 primeiros por faturamento.
+   */
+  app.get('/api/custos/anuncios', async (req, reply) => {
+    const q = String((req.query as { q?: string }).q ?? '').trim().toUpperCase();
+    try {
+      const m = getMargem() ?? (await refreshMargem());
+      const vinculos = obterVinculos();
+      const motivos = obterMotivos();
+      const lista = m.anuncios.filter((a) => !q || a.itemId.includes(q) || String(a.skuDoMl ?? '').toUpperCase().includes(q) || String(a.sku ?? '').toUpperCase().includes(q) || a.titulo.toUpperCase().includes(q));
+      return {
+        total: lista.length,
+        anuncios: lista.slice(0, 100).map((a) => {
+          const v = vinculos[a.itemId];
+          const variacoes = Object.values(vinculos).filter((x) => x.itemId.startsWith(a.itemId + '#'));
+          return {
+            itemId: a.itemId, titulo: a.titulo, skuNoAnuncio: a.skuDoMl ?? a.sku, produtoTiny: v ? (v.sku ?? v.descricao) : variacoes.length ? variacoes.map((x) => x.sku ?? x.descricao).join(' / ') : null,
+            vinculadoNoTiny: !!a.vinculadoNoTiny, custo: a.custo, custoOrigem: a.custoOrigem ?? null, estado: a.estado, unidades: a.unidades,
+            motivoSemVinculo: v || variacoes.length ? null : motivos[a.itemId] ?? null,
+          };
+        }),
+      };
+    } catch (err: any) {
+      reply.code(500);
+      return { mensagem: err?.message || String(err) };
+    }
+  });
+
   /** v90: primeira pagina crua de /anuncios no Tiny (para conferir o formato da API em producao). */
   app.get('/debug/tiny-anuncios', async () => ({ status: statusVinculos(), amostra: await amostraAnunciosTiny() }));
 

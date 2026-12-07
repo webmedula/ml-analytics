@@ -3,7 +3,9 @@ import path from 'node:path';
 import { config } from '../config';
 import { logger } from '../logger';
 import type { LinhaDePedido } from '../ml/mlClient';
+import { pedidosSozinhosDoAnuncio } from '../db/banco';
 import {
+  acharPedidoTinyPorNumero,
   buscarProdutoDetalhe,
   extrairComponentesDoKit,
   listarAnunciosTiny,
@@ -412,6 +414,73 @@ export async function atualizarVinculos(
   return r;
 }
 
+/**
+ * v95: anuncios sem venda nos ultimos 30 dias: procura uma venda antiga (banco local, ate 12 meses) em que o anuncio
+ * foi o unico item, acha o mesmo pedido no Tiny pelo numero e le o produto que o Tiny colocou nele.
+ */
+export async function completarPeloHistorico(
+  itemIds: string[],
+  custoDoSku: (sku: string | null) => number | null,
+  max = 120,
+): Promise<number> {
+  const d = carregar();
+  d.motivos = d.motivos ?? {};
+  let novos = 0, chamadas = 0;
+  for (const itemId of itemIds) {
+    if (chamadas >= max) break;
+    if (d.porItem[itemId] || Object.keys(d.porItem).some((k) => k.startsWith(itemId + '#'))) continue;
+    if (d.naoRelacionados?.[itemId]) continue;
+    const chaveT = 'hist:' + itemId;
+    const t = d.tentativas[chaveT];
+    if (t && Date.now() - Date.parse(t) < SETE_DIAS) continue;
+    let pedidos: Array<{ orderId: string; quantidade: number }> = [];
+    try { pedidos = pedidosSozinhosDoAnuncio(itemId, 3); } catch { return novos; /* banco indisponivel */ }
+    if (!pedidos.length) { d.tentativas[chaveT] = new Date().toISOString(); d.motivos[itemId] = d.motivos[itemId] ?? 'sem venda registrada deste anuncio'; continue; }
+    let feito = false;
+    for (const p of pedidos) {
+      if (chamadas >= max) break;
+      chamadas++;
+      let idTiny: string | null = null;
+      try { idTiny = await acharPedidoTinyPorNumero(p.orderId); } catch (err: any) { if (err?.status === 429) return novos; }
+      await pausa(300);
+      if (!idTiny) continue;
+      chamadas++;
+      let produtos: ProdutoDoPedidoTiny[] = [];
+      try { produtos = produtosDoPedido(await lerPedidoTiny(idTiny)); } catch (err: any) { if (err?.status === 429) return novos; continue; }
+      await pausa(300);
+      if (!produtos.length) continue;
+      const em = new Date().toISOString();
+      if (produtos.length === 1) {
+        const pr = produtos[0];
+        let custo: number | null = null;
+        if (custoDoSku(pr.sku) == null && pr.id) {
+          try { custo = custoDoDetalhe(await buscarProdutoDetalhe(pr.id), custoDoSku); chamadas++; await pausa(300); } catch { /* segue */ }
+        }
+        d.porItem[itemId] = { itemId, produtoId: pr.id, sku: pr.sku, descricao: pr.descricao, custo, pedidoTiny: idTiny, verificadoEm: em, origem: 'pedido' };
+      } else {
+        const componentes = [];
+        for (const pr of produtos) {
+          let c = custoDoSku(pr.sku);
+          if (c == null && pr.id) { try { c = custoDoDetalhe(await buscarProdutoDetalhe(pr.id), custoDoSku); chamadas++; await pausa(300); } catch { /* segue */ } }
+          componentes.push({ id: pr.id, sku: pr.sku, quantidade: Math.round(((pr.quantidade ?? 1) / (p.quantidade || 1)) * 1000) / 1000, custo: c });
+        }
+        d.porItem[itemId] = {
+          itemId, produtoId: null, sku: null, descricao: componentes.map((c) => `${c.quantidade}x ${c.sku ?? c.id}`).join(' + '),
+          custo: custoDaComposicao(componentes, 1), componentes, pedidoTiny: idTiny, verificadoEm: em, origem: 'pedido',
+        };
+      }
+      delete d.motivos[itemId];
+      novos++; feito = true;
+      break;
+    }
+    if (!feito) { d.tentativas[chaveT] = new Date().toISOString(); d.motivos[itemId] = 'vendas antigas deste anuncio nao achadas no Tiny'; }
+    if (novos && novos % 20 === 0) salvar(d);
+  }
+  if (chamadas) salvar(d);
+  if (novos) logger.info(`[VINCULOS] ${novos} vinculo(s) achados em vendas antigas.`);
+  return novos;
+}
+
 /** v94: completa o custo dos vinculos guardados sem custo (produto kit ou sem custo proprio). Devolve quantos achou. */
 export async function completarCustos(custoDoSku: (sku: string | null) => number | null, max = 150): Promise<number> {
   const d = carregar();
@@ -448,7 +517,7 @@ export function agendarVinculos(
   linhas: LinhaDePedido[],
   itemIds: string[],
   aoTerminar: (mudou: boolean) => void | Promise<void>,
-  opcoes: { forcar?: boolean; skuConhecido?: (sku: string | null) => boolean; custoDoSku?: (sku: string | null) => number | null } = {},
+  opcoes: { forcar?: boolean; skuConhecido?: (sku: string | null) => boolean; custoDoSku?: (sku: string | null) => number | null; todos?: string[] } = {},
 ): boolean {
   if (rodando) return false;
   if (!opcoes.forcar && Date.now() - ultimaRodada < SEIS_HORAS) return false;
@@ -462,7 +531,9 @@ export function agendarVinculos(
       // v94: vinculos ja guardados cujo produto nao tem custo no cache (kits): calcula pelo detalhe/componentes
       const k = await completarCustos(opcoes.custoDoSku ?? (() => null));
       const r = await atualizarVinculos(linhas, itemIds, { skuConhecido: opcoes.skuConhecido, custoDoSku: opcoes.custoDoSku });
-      mudou = a.mudou || k > 0 || r.novos + r.conferidos > 0;
+      // v95: quem nao vendeu nos 30 dias: procura em vendas antigas
+      const h = opcoes.todos?.length ? await completarPeloHistorico(opcoes.todos, opcoes.custoDoSku ?? (() => null)) : 0;
+      mudou = a.mudou || k > 0 || h > 0 || r.novos + r.conferidos > 0;
       ultimoErro = null;
     } catch (err: any) {
       ultimoErro = String(err?.message || err);

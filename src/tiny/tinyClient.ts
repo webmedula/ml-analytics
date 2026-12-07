@@ -375,6 +375,17 @@ export function normalizarPedidoResumo(bruto: any): PedidoTinyResumo | null {
   return { id: String(p.id), numerosNoCanal: [...new Set(numeros)], data: p.dataCriacao ?? p.data ?? null };
 }
 
+/** v95: pedido do Tiny pelo numero do pedido no canal (ML). null quando nao existe. */
+export async function acharPedidoTinyPorNumero(numero: string): Promise<string | null> {
+  const r = await tinyRequest<any>(`/pedidos?numeroPedidoEcommerce=${encodeURIComponent(numero)}&limit=5&offset=0`);
+  const itens: any[] = Array.isArray(r?.itens) ? r.itens : Array.isArray(r) ? r : [];
+  for (const i of itens) {
+    const n = normalizarPedidoResumo(i);
+    if (n && n.numerosNoCanal.includes(numero)) return n.id;
+  }
+  return null;
+}
+
 /** Lista pedidos do Tiny entre duas datas (AAAA-MM-DD), paginando ate `limite`. */
 export async function listarPedidosTiny(dataInicial: string, dataFinal: string, limite = 5000): Promise<PedidoTinyResumo[]> {
   const out: PedidoTinyResumo[] = [];

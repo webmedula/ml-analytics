@@ -625,3 +625,17 @@ export function unidadesDoAnuncioNoPeriodo(itemId: string, de: string, ate: stri
     .all(itemId, de, ate) as Array<{ u: number }>;
   return Number(r[0]?.u) || 0;
 }
+
+/**
+ * v95: pedidos antigos do ML em que o anuncio foi o UNICO item, do mais recente ao mais antigo. Servem para
+ * descobrir no Tiny o produto ligado a anuncios que nao venderam nos ultimos 30 dias.
+ */
+export function pedidosSozinhosDoAnuncio(itemId: string, n = 3): Array<{ orderId: string; quantidade: number }> {
+  const r = abrirBanco()
+    .prepare(`SELECT v.order_id AS o, COALESCE(v.quantidade,1) AS q FROM vendas v
+      WHERE v.item_id = ? AND COALESCE(v.status,'') <> 'cancelled'
+        AND (SELECT COUNT(*) FROM vendas w WHERE w.order_id = v.order_id) = 1
+      ORDER BY v.data_criacao DESC LIMIT ?`)
+    .all(itemId, n) as Array<{ o: string; q: number }>;
+  return r.map((x) => ({ orderId: String(x.o), quantidade: Number(x.q) || 1 }));
+}
