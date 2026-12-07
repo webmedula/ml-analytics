@@ -1011,7 +1011,7 @@ async function carregarPromocoes(forcar) {
 let promoAuto = null;
 let promoAutoAberto = false;
 async function carregarAuto() {
-  try { promoAuto = await api('/api/promocoes/auto'); renderAuto(); }
+  try { promoAuto = await api('/api/promocoes/auto'); renderAuto(); acompanharRodada(); }
   catch (e) { document.getElementById('promoAuto').innerHTML = '<div class="insight warn" style="margin-bottom:12px">Adesão automática: ' + esc(e.message) + '</div>'; }
 }
 function chaveHtml(id, ligado, titulo, texto, perigo) {
@@ -1034,11 +1034,51 @@ async function salvarRegrasAuto() {
     renderAuto();
   } catch (e) { alert('Não salvou: ' + e.message); }
 }
+// v87: a rodada segue no servidor; o painel acompanha a cada 3 s até terminar.
+let promoAutoTimer = null;
 async function rodarAutoAgora() {
   document.getElementById('autoRodarBtn').disabled = true;
-  try { promoAuto = await apiPost('/api/promocoes/auto/rodar'); } catch (e) { alert(e.message); }
+  try { promoAuto = await apiPost('/api/promocoes/auto/rodar'); promoAuto.rodando = true; }
+  catch (e) { alert('Não rodou: ' + e.message); }
   renderAuto();
-  carregarHistorico();
+  acompanharRodada();
+}
+function acompanharRodada() {
+  clearTimeout(promoAutoTimer);
+  if (!promoAuto || !promoAuto.rodando) return;
+  promoAutoTimer = setTimeout(async () => {
+    try { promoAuto = await api('/api/promocoes/auto'); } catch (e) { /* tenta de novo */ }
+    renderAuto();
+    if (promoAuto && promoAuto.rodando) acompanharRodada();
+    else { carregarHistorico(); if (aba === 'promocoes') { promocoes = null; carregarPromocoes(); } }
+  }, 3000);
+}
+const MOTIVO_PULO = {
+  'ja tem promocao programada': 'já tem promoção programada', 'nao e proposta': 'já participa', 'preco acima do de hoje (nao muda nada)': 'preço acima do de hoje (não muda nada)',
+  'tipo que o sistema nao sabe aderir': 'tipo que o sistema não sabe aderir', 'anuncio nao esta ativo': 'anúncio não está ativo', 'sem conta do quanto recebe': 'sem a conta do quanto recebe',
+  'da prejuizo': 'dá prejuízo', 'relampago desligada nas regras': 'relâmpago desligada nas regras', 'reduz o que voce recebe e nao tem custo cadastrado': 'reduz o que você recebe e não tem custo no Tiny',
+  'lucro abaixo da margem minima': 'lucro abaixo da margem mínima',
+};
+function resultadoRodada(a) {
+  if (a.rodando) return '<div class="insight" style="margin:8px 0">⏳ Rodando agora… Com o Aderir sozinho ligado, cada adesão relê a oferta no ML, então pode levar alguns minutos. Esta tela atualiza sozinha.</div>';
+  const ultima = (a.rodadas || [])[0];
+  const depois = (x) => x && (!ultima || Date.parse(x.quando) > Date.parse(ultima.quando));
+  if (depois(a.falhou)) return '<div class="insight bad" style="margin:8px 0">A última rodada deu erro: ' + esc(a.falhou.erro) + '</div>';
+  if (depois(a.naoRodou)) return '<div class="insight warn" style="margin:8px 0">Não rodou: ' + esc(a.naoRodou.motivo) + '</div>';
+  if (!ultima) return '';
+  const n = k => ultima.decisoes.filter(d => d.acao === k).length;
+  const partes = [];
+  if (ultima.ligado) {
+    partes.push('<b>' + n('aderiu') + '</b> adesão(ões)');
+    if (n('recusada')) partes.push(n('recusada') + ' recusada(s) pelo ML');
+    if (n('pulou')) partes.push(n('pulou') + ' pulada(s) na hora');
+  }
+  if (ultima.simular) partes.push(n('aderiria') + (ultima.ligado ? ' simulada(s)' : ' que aderiria (simulação)'));
+  const pul = Object.entries(ultima.pulados || {}).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([m, q]) => q + ' ' + (MOTIVO_PULO[m] || m)).join(' · ');
+  const nada = !ultima.decisoes.length;
+  return '<div class="muted" style="margin:8px 0">Última rodada ' + fmtHora(ultima.quando) + (ultima.gatilho === 'manual' ? ' (Rodar agora)' : ' (depois da varredura)') + ': ' +
+    (nada ? '<b>nenhuma proposta passou nas regras</b>' : partes.join(' · ')) + '.' +
+    (pul ? '<br>Ficaram de fora: ' + esc(pul) + '.' : '') + '</div>';
 }
 async function zerarSimulacaoAuto() {
   if (!confirm('Zerar a simulação e começar a contar de novo a partir de agora?')) return;
@@ -1060,6 +1100,7 @@ function renderAuto() {
     chaveHtml('autoLigado', r.ligado, 'Aderir sozinho', 'Entra de verdade nas promoções que passam nas regras abaixo.', true) +
     '</div>';
   if (r.ligado && !a.escritaHabilitada) h += '<div class="insight warn" style="margin:8px 0">A adesão está ligada aqui, mas a trava PROMOCOES_ENABLED está desligada no serviço: nada será aderido.</div>';
+  h += resultadoRodada(a);
 
   // Vantagem da simulação
   if (r.simular || v.propostas) {
@@ -1105,7 +1146,7 @@ function renderAuto() {
       '<label class="muted">No máximo <input id="autoTeto" class="txt" style="width:45px" value="' + r.maxPorRodada + '"> adesões por rodada</label>' +
       '<button class="secondary" onclick="salvarRegrasAuto()">Salvar regras</button>' +
     '</div><div class="muted">Nunca adere: promoção que dá prejuízo, que não muda o preço, anúncio pausado, anúncio que já tem promoção programada. Uma promoção por anúncio, a que mais rende. Antes de aderir, relê a oferta no ML e desiste se o preço tiver piorado.</div></details>';
-  h += '<div class="row" style="margin-top:8px"><button class="secondary" id="autoRodarBtn" onclick="rodarAutoAgora()"' + (a.rodando ? ' disabled' : '') + '>Rodar agora</button>' +
+  h += '<div class="row" style="margin-top:8px"><button class="secondary" id="autoRodarBtn" onclick="rodarAutoAgora()"' + (a.rodando ? ' disabled' : '') + '>' + (a.rodando ? 'Rodando…' : 'Rodar agora') + '</button>' +
     (v.propostas ? '<button class="secondary" onclick="zerarSimulacaoAuto()">Zerar simulação</button>' : '') + '</div>';
   h += '</div>';
   el.innerHTML = h;
