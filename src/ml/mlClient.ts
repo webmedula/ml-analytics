@@ -378,6 +378,8 @@ export interface LinhaDePedido {
   precoUnitario?: number;
   /** comissao POR UNIDADE, como o ML informa. null quando o pedido veio sem sale_fee. */
   saleFee?: number | null;
+  /** v89: full_unit_price do pedido = preco sem o desconto da promocao. */
+  precoCheio?: number | null;
 }
 
 function vazio(): VendasDoAnuncio {
@@ -398,21 +400,27 @@ function vazio(): VendasDoAnuncio {
  * NAO inclui frete pago pelo vendedor: esse dado exige uma chamada por envio
  * (/shipments/{id}/costs) e sairia caro numa varredura de 30 dias. Fica pra uma camada separada.
  */
-export async function getSalesByItem(dias = 30): Promise<{ porItem: Map<string, VendasDoAnuncio>; linhas: LinhaDePedido[] }> {
+export async function getSalesByItem(
+  dias = 30,
+  janela?: { deIso: string; ateIso: string; max?: number },
+): Promise<{ porItem: Map<string, VendasDoAnuncio>; linhas: LinhaDePedido[]; truncado: boolean }> {
   const sellerId = await getMlUserId();
   const now = Date.now();
-  const fromIso = new Date(now - dias * 24 * 60 * 60 * 1000).toISOString();
+  const fromIso = janela?.deIso ?? new Date(now - dias * 24 * 60 * 60 * 1000).toISOString();
+  // v89: janela fechada, para buscar meses antigos por partes (sort desc + teto cortaria o passado)
+  const ateParam = janela ? `&order.date_created.to=${encodeURIComponent(janela.ateIso)}` : '';
   const corte7 = now - 7 * 24 * 60 * 60 * 1000;
 
   const out = new Map<string, VendasDoAnuncio>();
   const linhas: LinhaDePedido[] = [];
   const limit = 50;
   let offset = 0;
-  const MAX = 4000;
+  const MAX = janela?.max ?? 4000;
+  let truncado = false;
 
   for (;;) {
     const data = await mlRequest<{ results?: any[]; paging?: { total?: number } }>(
-      `/orders/search?seller=${sellerId}&order.date_created.from=${encodeURIComponent(fromIso)}&sort=date_desc&limit=${limit}&offset=${offset}`,
+      `/orders/search?seller=${sellerId}&order.date_created.from=${encodeURIComponent(fromIso)}${ateParam}&sort=date_desc&limit=${limit}&offset=${offset}`,
     );
     const orders = data.results || [];
     for (const o of orders) {
@@ -454,14 +462,16 @@ export async function getSalesByItem(dias = 30): Promise<{ porItem: Map<string, 
           quantidade: qtd,
           precoUnitario: preco,
           saleFee: temFee ? Number(it.sale_fee) : null,
+          precoCheio: Number.isFinite(Number(it.full_unit_price)) && Number(it.full_unit_price) > 0 ? Number(it.full_unit_price) : null,
         });
       }
     }
     offset += limit;
     const total = data.paging?.total ?? out.size;
+    if (offset >= MAX && offset < total) truncado = true;
     if (orders.length === 0 || offset >= total || offset >= MAX) break;
   }
-  return { porItem: out, linhas };
+  return { porItem: out, linhas, truncado };
 }
 
 /** Compatibilidade: so as unidades, derivadas do mesmo varrimento. */

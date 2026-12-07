@@ -53,14 +53,15 @@ export function gravarVendas(linhas: LinhaDePedido[], fretes: Map<string, number
   const existe = banco.prepare('SELECT 1 FROM vendas WHERE order_id = ? AND item_id = ?');
   const inserir = banco.prepare(`
     INSERT INTO vendas (order_id, item_id, data_criacao, data, status, sku, titulo, quantidade,
-                        preco_unitario, sale_fee, bruto, comissao, shipment_id, frete, registrado_em)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        preco_unitario, sale_fee, bruto, comissao, shipment_id, frete, registrado_em, preco_cheio)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT(order_id, item_id) DO UPDATE SET
       status  = excluded.status,
       -- frete chega depois do resto (uma chamada por envio): so sobrescreve quando ha valor novo,
       -- senao uma varredura sem frete apagaria o que a anterior conseguiu.
       frete   = COALESCE(excluded.frete, vendas.frete),
-      sku     = COALESCE(excluded.sku, vendas.sku)
+      sku     = COALESCE(excluded.sku, vendas.sku),
+      preco_cheio = COALESCE(excluded.preco_cheio, vendas.preco_cheio)
   `);
 
   let novas = 0;
@@ -87,6 +88,7 @@ export function gravarVendas(linhas: LinhaDePedido[], fretes: Map<string, number
       l.shipmentId,
       freteDaLinha.get(l) ?? null,
       agora,
+      l.precoCheio ?? null,
     );
 
     if (jaTinha) atualizadas++;
@@ -225,4 +227,63 @@ export function startSincronizacaoLoop(): void {
   // antes delas gravaria anuncio sem visita e sem nota.
   setTimeout(rodar, 5 * 60_000);
   setInterval(rodar, intervaloMs);
+}
+
+// ------------------------------------------------------------------ v89: buscar meses antigos
+
+export interface BuscaHistorico {
+  rodando: boolean;
+  meses: number;
+  janelasFeitas: number;
+  janelasTotal: number;
+  vendasNovas: number;
+  vendasAtualizadas: number;
+  /** janelas em que o ML devolveu mais pedidos do que o teto: parte do periodo ficou de fora */
+  janelasCortadas: number;
+  iniciouEm: string | null;
+  terminouEm: string | null;
+  erro: string | null;
+}
+
+let busca: BuscaHistorico = { rodando: false, meses: 0, janelasFeitas: 0, janelasTotal: 0, vendasNovas: 0, vendasAtualizadas: 0, janelasCortadas: 0, iniciouEm: null, terminouEm: null, erro: null };
+
+export function estadoDaBuscaHistorico(): BuscaHistorico {
+  return { ...busca };
+}
+
+/**
+ * v89: puxa do ML os pedidos dos ultimos `meses` (ate 12), de 7 em 7 dias, e grava no banco. Roda em
+ * segundo plano (pode levar varios minutos). Nao consulta frete de cada envio (seria uma chamada por
+ * envio): a conta do historico estima o frete das vendas antigas pela media do proprio anuncio.
+ * Venda ja gravada so ganha o que faltava (preco cheio), nada e apagado.
+ */
+export function buscarHistoricoDeVendas(meses = 12): BuscaHistorico {
+  if (busca.rodando) return estadoDaBuscaHistorico();
+  const m = Math.min(12, Math.max(1, Math.trunc(meses)));
+  const agora = Date.now();
+  const inicio = agora - m * 30.5 * 86400000;
+  const passo = 7 * 86400000;
+  const janelas: Array<{ deIso: string; ateIso: string }> = [];
+  for (let t = inicio; t < agora; t += passo) janelas.push({ deIso: new Date(t).toISOString(), ateIso: new Date(Math.min(agora, t + passo)).toISOString() });
+  busca = { rodando: true, meses: m, janelasFeitas: 0, janelasTotal: janelas.length, vendasNovas: 0, vendasAtualizadas: 0, janelasCortadas: 0, iniciouEm: new Date().toISOString(), terminouEm: null, erro: null };
+  (async () => {
+    for (const j of janelas) {
+      const { linhas, truncado } = await getSalesByItem(0, { ...j, max: 9000 });
+      const r = gravarVendas(linhas, new Map());
+      busca.vendasNovas += r.novas;
+      busca.vendasAtualizadas += r.atualizadas;
+      if (truncado) busca.janelasCortadas++;
+      busca.janelasFeitas++;
+    }
+  })()
+    .catch((err) => {
+      busca.erro = String(err?.message || err);
+      logger.warn('[BANCO] Falha ao buscar historico de vendas:', busca.erro);
+    })
+    .finally(() => {
+      busca.rodando = false;
+      busca.terminouEm = new Date().toISOString();
+      logger.info(`[BANCO] Historico de vendas (${m} meses): ${busca.vendasNovas} nova(s), ${busca.vendasAtualizadas} atualizada(s), ${busca.janelasCortadas} janela(s) cortada(s).`);
+    });
+  return estadoDaBuscaHistorico();
 }
