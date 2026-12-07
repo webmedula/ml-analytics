@@ -393,7 +393,7 @@ export async function listarPedidosTiny(dataInicial: string, dataFinal: string, 
 }
 
 /** Produto de um item do pedido no Tiny. */
-export interface ProdutoDoPedidoTiny { id: string | null; sku: string | null; descricao: string | null }
+export interface ProdutoDoPedidoTiny { id: string | null; sku: string | null; descricao: string | null; /** v91: soma das quantidades no pedido */ quantidade?: number }
 
 /** Produtos distintos dos itens de um pedido do Tiny (detalhe). PURA. */
 export function produtosDoPedido(detalhe: any): ProdutoDoPedidoTiny[] {
@@ -406,8 +406,12 @@ export function produtosDoPedido(detalhe: any): ProdutoDoPedidoTiny[] {
     const skuBruto = prod.sku ?? prod.codigo ?? null;
     const sku = skuBruto != null && String(skuBruto).trim() ? String(skuBruto).trim() : null;
     const chave = id ?? (sku ? 'sku:' + sku.toUpperCase() : null);
-    if (!chave || vistos.has(chave)) continue;
-    vistos.set(chave, { id, sku, descricao: prod.descricao ?? null });
+    if (!chave) continue;
+    const q = Number(String(it?.quantidade ?? 1).replace(',', '.'));
+    const qtd = Number.isFinite(q) && q > 0 ? q : 1;
+    const ja = vistos.get(chave);
+    if (ja) { ja.quantidade = (ja.quantidade ?? 0) + qtd; continue; }
+    vistos.set(chave, { id, sku, descricao: prod.descricao ?? null, quantidade: qtd });
   }
   return [...vistos.values()];
 }
@@ -465,7 +469,8 @@ export function normalizarAnuncioTiny(bruto: any): AnuncioTiny | null {
  * ainda nao descreve a listagem, entao tenta as formas mais provaveis e devolve qual funcionou.
  */
 export async function listarAnunciosTiny(limite = 5000): Promise<{ anuncios: AnuncioTiny[]; caminho: string; brutos: number }> {
-  const bases = ['/anuncios', '/anuncios?situacao=A'];
+  // v91: /anuncios deu 404 em producao (2026-12-07); tenta os outros nomes provaveis do recurso.
+  const bases = ['/anuncios', '/anuncios/mapeamentos', '/mapeamentos', '/mapeamentos/anuncios', '/produtos/anuncios', '/ecommerces/anuncios', '/integracoes/anuncios'];
   let ultimoErro: any = null;
   for (const base of bases) {
     try {
@@ -495,9 +500,15 @@ export async function listarAnunciosTiny(limite = 5000): Promise<{ anuncios: Anu
 
 /** Resposta crua da primeira pagina de /anuncios (para conferir o formato em producao). */
 export async function amostraAnunciosTiny(): Promise<unknown> {
-  try {
-    return { ok: true, resposta: await tinyRequest<any>('/anuncios?limit=3&offset=0') };
-  } catch (err: any) {
-    return { ok: false, status: err?.status ?? null, erro: err?.message || String(err), corpo: err?.corpo ?? null };
+  const tentativas: Record<string, unknown> = {};
+  for (const c of ['/anuncios', '/anuncios/mapeamentos', '/mapeamentos', '/mapeamentos/anuncios', '/produtos/anuncios', '/ecommerces/anuncios', '/integracoes/anuncios', '/ecommerces', '/canais-venda']) {
+    try {
+      const r = await tinyRequest<any>(`${c}?limit=3&offset=0`);
+      tentativas[c] = { ok: true, resposta: r };
+    } catch (err: any) {
+      tentativas[c] = { ok: false, status: err?.status ?? null, erro: err?.message || String(err) };
+    }
+    await new Promise((res) => setTimeout(res, 200));
   }
+  return { ok: Object.values(tentativas).some((t: any) => t.ok), tentativas };
 }

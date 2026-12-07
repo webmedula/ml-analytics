@@ -29,7 +29,7 @@ describe('pedidos do Tiny', () => {
       { produto: { id: 77, sku: 'MCS-LEDECOMMERCE-60', descricao: 'Lanterna' }, quantidade: 1 },
       { produto: { id: 77, sku: 'MCS-LEDECOMMERCE-60' }, quantidade: 1 },
     ] });
-    expect(prods).toEqual([{ id: '77', sku: 'MCS-LEDECOMMERCE-60', descricao: 'Lanterna' }]);
+    expect(prods).toEqual([{ id: '77', sku: 'MCS-LEDECOMMERCE-60', descricao: 'Lanterna', quantidade: 2 }]);
     expect(produtoUnico(prods)?.sku).toBe('MCS-LEDECOMMERCE-60');
     expect(produtoUnico([...prods, { id: '78', sku: 'X', descricao: null }])).toBeNull();
   });
@@ -145,5 +145,25 @@ describe('v90: tela de Anuncios do Tiny', () => {
       { ...base, itemId: 'MLB4', sku: 'Z', liquido: 0, unidades: 0 },
     ], { MLB2: {} });
     expect(l.map((x) => [x.itemId, x.motivo])).toEqual([['MLB3', 'desconhecido'], ['MLB2', 'nao_relacionado']]);
+  });
+});
+
+import { custoDaComposicao, unidadesPorPedido } from './vinculosTiny';
+
+describe('v91: kit desmontado no pedido do Tiny', () => {
+  it('soma o custo dos produtos por unidade vendida', () => {
+    // 1 venda do "par" = 2 lanternas de R$ 40 + 1 chicote de R$ 5
+    expect(custoDaComposicao([{ quantidade: 2, custo: 40 }, { quantidade: 1, custo: 5 }], 1)).toBe(85);
+    expect(custoDaComposicao([{ quantidade: 4, custo: 40 }], 2)).toBe(80);
+    expect(custoDaComposicao([{ quantidade: 2, custo: 40 }, { quantidade: 1, custo: null }], 1)).toBeNull();
+  });
+
+  it('conta unidades do anuncio por pedido e por carrinho', () => {
+    const u = unidadesPorPedido([
+      { itemId: 'MLB1', orderId: '10', packId: '900', quantidade: 2 },
+      { itemId: 'MLB1', orderId: '11', packId: '900', quantidade: 1 },
+    ]);
+    expect(u.get('10|MLB1')).toBe(2);
+    expect(u.get('900|MLB1')).toBe(3);
   });
 });

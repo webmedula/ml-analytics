@@ -1369,7 +1369,7 @@ function renderCustos() {
       h += tabela('<th>Anúncio</th><th>SKU no ML</th><th>Situação</th><th class="num">Un. 30d</th><th class="num">Líquido</th><th class="num">Custo usado</th>',
         sv.map(a => '<tr><td class="title-cell" title="' + esc(a.titulo) + '">' + esc(a.titulo) + '<br><span class="muted" style="font-size:11px">' + esc(a.itemId) + '</span></td>' +
           '<td>' + esc(a.skuDoMl || 'sem SKU') + '</td>' +
-          '<td>' + (a.motivo === 'nao_relacionado' ? '<span class="tag perdendo">Não relacionado</span>' : '<span class="tag motivo">vínculo não encontrado</span>') + '</td>' +
+          '<td>' + (a.motivo === 'nao_relacionado' ? '<span class="tag perdendo">Não relacionado</span>' : '<span class="tag motivo">vínculo não encontrado</span>' + (a.detalhe ? '<br><span class="muted" style="font-size:11px">' + esc(a.detalhe) + '</span>' : '')) + '</td>' +
           '<td class="num">' + a.unidades + '</td><td class="num">' + fmtMoney(a.liquido) + '</td>' +
           '<td class="num">' + (a.custo == null ? '—' : fmtMoney(a.custo) + (a.custoOrigem === 'manual' ? ' <span class="tag motivo">manual</span>' : ' <span class="muted">(SKU do anúncio)</span>')) + '</td></tr>'), '');
     }
