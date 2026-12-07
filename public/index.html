@@ -223,6 +223,7 @@
       <div class="row" id="promocoesControls"></div>
     </div>
     <div id="promoAuto"></div>
+    <div id="promoHistorico"></div>
     <div id="acompResumo"></div>
     <div id="promocoesBody"></div>
   </section>
@@ -993,6 +994,7 @@ const ehNovo = l => l.vistaPrimeiroEm && (Date.now() - Date.parse(l.vistaPrimeir
 async function carregarPromocoes(forcar) {
   const el = document.getElementById('promocoesBody');
   carregarAuto();
+  carregarHistorico();
   if (promocoes && !forcar) { renderPromocoes(); carregarAcompanhamento(); return; }
   el.innerHTML = '<div class="muted" style="padding:16px 0;text-align:center">' + (forcar ? 'varrendo todos os anúncios no ML (leva 1 a 3 minutos)...' : 'carregando...') + '</div>';
   try {
@@ -1036,6 +1038,7 @@ async function rodarAutoAgora() {
   document.getElementById('autoRodarBtn').disabled = true;
   try { promoAuto = await apiPost('/api/promocoes/auto/rodar'); } catch (e) { alert(e.message); }
   renderAuto();
+  carregarHistorico();
 }
 async function zerarSimulacaoAuto() {
   if (!confirm('Zerar a simulação e começar a contar de novo a partir de agora?')) return;
@@ -1105,6 +1108,51 @@ function renderAuto() {
   h += '<div class="row" style="margin-top:8px"><button class="secondary" id="autoRodarBtn" onclick="rodarAutoAgora()"' + (a.rodando ? ' disabled' : '') + '>Rodar agora</button>' +
     (v.propostas ? '<button class="secondary" onclick="zerarSimulacaoAuto()">Zerar simulação</button>' : '') + '</div>';
   h += '</div>';
+  el.innerHTML = h;
+}
+
+// --- v85: histórico de adesões (botão Participar e adesão automática) ---
+let promoHist = null;
+let promoHistAberto = false;
+let promoHistFiltro = 'todas';
+async function carregarHistorico() {
+  try { promoHist = await api('/api/promocoes/historico'); renderHistorico(); }
+  catch (e) { document.getElementById('promoHistorico').innerHTML = '<div class="insight warn" style="margin-bottom:12px">Histórico de adesões: ' + esc(e.message) + '</div>'; }
+}
+function filtrarHistorico(f) { promoHistFiltro = f; promoHistAberto = true; renderHistorico(); }
+function renderHistorico() {
+  const el = document.getElementById('promoHistorico');
+  const h0 = promoHist;
+  if (!h0) { el.innerHTML = ''; return; }
+  if (!h0.linhas.length) {
+    el.innerHTML = '<div class="auto-box"><b>📜 Histórico de adesões</b> <span class="muted">· ainda vazio. Cada vez que você clicar em Participar, ou a adesão automática entrar numa promoção, ela aparece aqui.</span></div>';
+    return;
+  }
+  const F = {
+    todas: l => true, automatico: l => l.aceita && l.origem === 'automatico', painel: l => l.aceita && l.origem !== 'automatico', recusadas: l => !l.aceita,
+  };
+  const lista = h0.linhas.filter(F[promoHistFiltro] || F.todas);
+  const btn = (f, t) => '<button class="secondary" onclick="filtrarHistorico(\'' + f + '\')" style="' + (promoHistFiltro === f ? 'background:var(--accent);color:#fff' : '') + '">' + t + '</button>';
+  const fmtN = n => String(Math.round(n * 10) / 10).replace('.', ',');
+  let h = '<div class="auto-box"><details' + (promoHistAberto ? ' open' : '') + ' ontoggle="promoHistAberto=this.open"><summary><b>📜 Histórico de adesões</b> <span class="muted">· ' +
+    h0.aceitas + ' promoção(ões) aceita(s) pelo ML (' + h0.automaticas + ' pela adesão automática)' +
+    (h0.recusadas ? ' · ' + h0.recusadas + ' recusada(s)' : '') +
+    (h0.ganhoDesde ? ' · ' + fmtMoney(h0.ganhoDesde) + ' a mais recebido desde então' : '') + '</span></summary>';
+  h += '<div class="row" style="margin:8px 0;gap:6px;flex-wrap:wrap">' + btn('todas', 'Todas') + btn('automatico', '🤖 Automáticas') + btn('painel', '👆 Pelo botão') + btn('recusadas', '❌ Recusadas') + '</div>';
+  h += '<div class="table-scroll"><table><thead><tr><th>Quando</th><th>Anúncio</th><th>Promoção</th><th>Quem</th><th class="num">Preço</th><th class="num">+ por venda</th><th class="num">Vendas desde</th><th>Resultado</th></tr></thead><tbody>' +
+    (lista.length ? lista.map(l => '<tr>' +
+      '<td>' + fmtBRT(l.quando) + '</td>' +
+      '<td>' + esc(l.titulo || l.itemId) + '<div class="muted">' + esc(l.itemId) + '</div></td>' +
+      '<td>' + esc(l.nome || l.tipo) + '<div class="muted">' + esc(l.tipo) + (l.fim ? ' · até ' + fmtData(l.fim) : '') + '</div></td>' +
+      '<td>' + (l.origem === 'automatico' ? '🤖 automática' : '👆 você') + '</td>' +
+      '<td class="num"><b>' + fmtMoney(l.precoFinal) + '</b>' + (l.precoAntes != null ? '<div class="muted">antes ' + fmtMoney(l.precoAntes) + '</div>' : '') + '</td>' +
+      '<td class="num">' + (l.diferencaPorVenda == null ? '<span class="muted">—</span>' : fmtMoney(l.diferencaPorVenda)) + '</td>' +
+      '<td class="num">' + (l.vendasDesde == null ? '<span class="muted">—</span>' : fmtN(l.vendasDesde) + (l.ganhoDesde != null ? '<div class="muted">' + fmtMoney(l.ganhoDesde) + '</div>' : '')) + '</td>' +
+      '<td>' + (l.aceita ? '✅ ML aceitou' : '❌ ML recusou<div class="muted">' + esc(l.erro || '') + '</div>') + '</td>' +
+      '</tr>').join('') : '<tr><td colspan="8" class="muted" style="text-align:center">Nada neste filtro.</td></tr>') +
+    '</tbody></table></div>' +
+    '<div class="muted" style="margin-top:6px">"+ por venda" é o que a aba calculava na hora da adesão: quanto você passa a receber a mais (ou a menos) por venda. "Vendas desde" conta as vendas do anúncio a partir da adesão até o fim da promoção. Adesões feitas antes desta versão não têm a conta (—).</div>' +
+    '</details></div>';
   el.innerHTML = h;
 }
 
@@ -1686,7 +1734,9 @@ async function confirmarAdesao() {
     b.innerHTML = '<div class="insight">Pronto: o anúncio entrou na promoção. Na aba ela já aparece como PROGRAMADA; na tela do ML pode levar alguns minutos.</div>';
     const l = (promocoes && promocoes.itens || []).find(x => x.itemId === promoSim.itemId && x.tipo === promoSim.promocao.tipo && (!promoSim.promocao.promocaoId || x.promocaoId === promoSim.promocao.promocaoId) && x.situacao === 'proposta');
     if (l) { l.situacao = 'programada'; renderPromocoes(); }
+    carregarHistorico();
   } catch (e) {
+    carregarHistorico();
     b.innerHTML = '<div class="insight bad">O ML não aceitou: ' + esc(e.message) + '</div>';
   }
   promoSim = null;

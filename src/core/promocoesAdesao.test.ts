@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acharPromocao, AdesaoBloqueada, lerPromocao, montarPedido } from './promocoesAdesao';
+import { acharPromocao, AdesaoBloqueada, contaDoCache, lerPromocao, montarHistorico, montarPedido } from './promocoesAdesao';
 
 // Resposta REAL do ML para MLB5332741758 em 2026-11-04 (debug enviado pelo usuario).
 const REAL = [
@@ -69,5 +69,37 @@ describe('acharPromocao', () => {
     expect(acharPromocao(L, 'C-MLB5941729')?.nome).toBe('OUTUBRO 2026');
     expect(acharPromocao(L, null, 'smart_lightning')?.promocaoId).toBe('P-MLB18055120');
     expect(acharPromocao(L, 'nao-existe')).toBeNull();
+  });
+});
+
+describe('historico de adesoes (v85)', () => {
+  const linha = (o: any) => ({ itemId: 'MLB1', tipo: 'DEAL', promocaoId: 'P-1', precoAtual: 100, precoProposto: 95, voceRecebeHoje: 70, voceRecebe: 72.5, diferencaPorVenda: 2.5, inicio: null, fim: null, ...o });
+
+  it('contaDoCache pega a conta da linha da promocao', () => {
+    const c = contaDoCache([linha({})] as any, 'MLB1', { tipo: 'DEAL', promocaoId: 'P-1', inicio: null, fim: '2026-12-20T00:00:00-03:00' }, 95);
+    expect(c).toEqual({ precoAntes: 100, voceRecebeAntes: 70, voceRecebe: 72.5, diferencaPorVenda: 2.5, inicio: null, fim: '2026-12-20T00:00:00-03:00' });
+  });
+
+  it('preco digitado diferente do proposto: sem "+ por venda"', () => {
+    const c = contaDoCache([linha({})] as any, 'MLB1', { tipo: 'DEAL', promocaoId: 'P-1', inicio: null, fim: null }, 90);
+    expect(c.diferencaPorVenda).toBeNull();
+    expect(c.precoAntes).toBe(100);
+  });
+
+  it('sem linha na varredura: conta vazia', () => {
+    expect(contaDoCache([], 'MLB1', { tipo: 'DEAL', promocaoId: 'P-1', inicio: null, fim: null }, 95).diferencaPorVenda).toBeNull();
+  });
+
+  it('montarHistorico separa automaticas, recusadas e soma o ganho', () => {
+    const base = { titulo: 'X', tipo: 'DEAL', promocaoId: 'P-1', nome: 'Natal', corpo: {}, precoFinal: 95, respostaMl: null };
+    const regs: any[] = [
+      { ...base, quando: '2026-12-05T15:00:00Z', itemId: 'MLB1', status: 'sucesso', origem: 'automatico', erro: null, conta: { precoAntes: 100, voceRecebeAntes: 70, voceRecebe: 72.5, diferencaPorVenda: 2.5, inicio: null, fim: null } },
+      { ...base, quando: '2026-12-06T15:00:00Z', itemId: 'MLB2', status: 'erro', origem: 'automatico', erro: '400: recusado' },
+      { ...base, quando: '2026-12-04T15:00:00Z', itemId: 'MLB3', status: 'sucesso', erro: null },
+    ];
+    const h = montarHistorico(regs, (id) => (id === 'MLB1' ? 4 : 1), Date.parse('2026-12-07T12:00:00Z'));
+    expect([h.aceitas, h.automaticas, h.recusadas, h.ganhoDesde]).toEqual([2, 1, 1, 10]);
+    expect(h.linhas[2]).toMatchObject({ origem: 'painel', vendasDesde: 1, ganhoDesde: null });
+    expect(h.linhas[1]).toMatchObject({ aceita: false, vendasDesde: null });
   });
 });
