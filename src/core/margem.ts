@@ -87,7 +87,8 @@ export function classificarComVinculo(
 
   let v = classificarCusto(vinculo.sku, custos, semCusto);
   // Custo lido do detalhe do produto: vale quando o SKU do produto nao esta no cache (ex.: produto sem SKU no Tiny).
-  if (v.estado !== 'com_custo' && v.estado !== 'sem_custo_no_tiny' && vinculo.custo != null && vinculo.custo > 0) {
+  // v94: inclui produto do Tiny sem custo proprio (kit): o custo calculado pelos componentes vale.
+  if (v.estado !== 'com_custo' && vinculo.custo != null && vinculo.custo > 0) {
     v = { estado: 'com_custo', custo: vinculo.custo };
   }
   const skuV = vinculo.sku ?? skuMl;
