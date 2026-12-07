@@ -215,3 +215,17 @@ describe('v94: produto kit no Tiny', () => {
       .toMatchObject({ estado: 'com_custo', custo: 60, vinculadoNoTiny: true });
   });
 });
+
+import { vendasSozinhasRecentes } from './vinculosTiny';
+
+describe('v96: vendas recentes para o historico', () => {
+  it('usa pedido e carrinho em que so o anuncio foi vendido', () => {
+    const m = vendasSozinhasRecentes([
+      { itemId: 'MLB1', orderId: '10', packId: '900', quantidade: 1, dataCriacao: '2026-12-01' },
+      { itemId: 'MLB2', orderId: '11', packId: '900', quantidade: 1, dataCriacao: '2026-12-01' },
+      { itemId: 'MLB1', orderId: '12', packId: null, quantidade: 2, dataCriacao: '2026-12-02' },
+    ]);
+    expect(m.get('MLB1')).toEqual([{ orderId: '12', quantidade: 2 }, { orderId: '10', quantidade: 1 }]);
+    expect(m.get('MLB2')).toEqual([{ orderId: '11', quantidade: 1 }]);
+  });
+});
