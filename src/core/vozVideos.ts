@@ -98,6 +98,13 @@ function falarComPiper(texto: string, voz: string, destino: string): Promise<voi
   });
 }
 
+/** v84: voz que ja vem escolhida. VOZ_PADRAO manda; sem ela, o Faber (escolha do Joao Paulo) quando esta instalado. */
+export function vozPadrao(): string | null {
+  const v = env('VOZ_PADRAO');
+  if (v) return v;
+  return provedorDeVoz() === 'kokoro' && !urlKokoro() && vozesPiper().some((x) => x.id === 'piper_faber') ? 'piper_faber' : null;
+}
+
 export function provedorDeVoz(): ProvedorDeVoz | null {
   const pedido = env('VOZ_PROVEDOR').toLowerCase();
   if (pedido === 'kokoro' && temKokoro()) return 'kokoro';
@@ -159,7 +166,7 @@ function mensagemDeErro(corpo: any): string {
 export async function sintetizar(texto: string, voz: string | undefined, destino: string): Promise<void> {
   const p = provedorDeVoz();
   if (!p) throw new Error('Nenhum servico de voz configurado (Kokoro, ELEVENLABS_API_KEY ou OPENAI_API_KEY).');
-  let id = (voz || env('VOZ_PADRAO')).trim();
+  let id = (voz || vozPadrao() || '').trim();
   if (!id) id = (await listarVozes())[0]?.id || '';
   if (!id || !/^[A-Za-z0-9_-]{2,64}$/.test(id)) throw new Error('Voz invalida ou nenhuma voz disponivel na conta.');
   if (p === 'kokoro' && !urlKokoro()) {
