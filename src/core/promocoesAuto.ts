@@ -45,6 +45,13 @@ export interface RegrasAuto {
   relampago: boolean;
   /** teto de adesoes por rodada, para um erro de conta nao virar 200 adesoes */
   maxPorRodada: number;
+  /**
+   * v88: anuncio SEM nenhuma promocao ativa entra na proposta que deixa o vendedor recebendo mais,
+   * mesmo que reduza o que ele recebe hoje (pedido do vendedor, 2026-12-07). Limites: nunca da
+   * prejuizo, desconto ate `descontoMaxPct` do preco de hoje e, com custo no Tiny, lucro >= margemMinimaPct.
+   */
+  semPromocao: boolean;
+  descontoMaxPct: number;
 }
 
 export const REGRAS_PADRAO: RegrasAuto = {
@@ -55,6 +62,8 @@ export const REGRAS_PADRAO: RegrasAuto = {
   margemMinimaPct: 15,
   relampago: true,
   maxPorRodada: 20,
+  semPromocao: false,
+  descontoMaxPct: 15,
 };
 
 export type Linha = LinhaPromocao & Partial<LucroDaPromocao>;
@@ -92,6 +101,25 @@ export function motivoParaPular(l: Linha, r: RegrasAuto): string | null {
   return l.diferencaPorVenda > 0 ? 'ganho abaixo do minimo' : 'reduz o que voce recebe';
 }
 
+/** v88: desconto da proposta sobre o preco de hoje, em %. */
+const descontoPct = (l: Linha): number | null =>
+  l.precoAtual && l.precoProposto != null ? (1 - l.precoProposto / l.precoAtual) * 100 : null;
+
+/** v88: por que uma proposta de anuncio SEM promocao ativa nao pode ser aderida, ou null. PURA. */
+export function motivoParaPularSemPromocao(l: Linha, r: RegrasAuto): string | null {
+  if (l.situacao !== 'proposta') return 'nao e proposta';
+  if (l.semEfeito) return 'preco acima do de hoje (nao muda nada)';
+  if (!MODO_DO_TIPO[l.tipo]) return 'tipo que o sistema nao sabe aderir';
+  if (l.statusAnuncio && l.statusAnuncio !== 'active') return 'anuncio nao esta ativo';
+  if (l.precoProposto == null || l.diferencaPorVenda == null) return 'sem conta do quanto recebe';
+  if (l.daPrejuizo === true) return 'da prejuizo';
+  if (ehRelampago(l.tipo) && !r.relampago) return 'relampago desligada nas regras';
+  const d = descontoPct(l);
+  if (d != null && d > r.descontoMaxPct + 0.005) return 'sem promocao: desconto acima do maximo';
+  if (l.lucroPorVenda != null && (l.lucroPorVenda / l.precoProposto) * 100 < r.margemMinimaPct) return 'sem promocao: lucro abaixo da margem minima';
+  return null;
+}
+
 function motivoParaAderir(l: Linha): string {
   const d = l.diferencaPorVenda ?? 0;
   if (d > 0) return `rende ${brl(d)} a mais por venda`;
@@ -127,6 +155,22 @@ export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<stri
       if (m) motivos.push(m);
       else boas.push(l);
     }
+    if (!boas.length && r.semPromocao && !ls.some((l) => l.situacao === 'ativa')) {
+      // v88: anuncio sem nenhuma promocao: entra na que deixa ele recebendo mais (menor perda).
+      const sem = propostas.filter((l) => !evitar.has(chaveDaPromocao(l.itemId, l)) && !motivoParaPularSemPromocao(l, r));
+      if (sem.length) {
+        sem.sort((a, b) => (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity) || (Date.parse(b.fim ?? '') || 0) - (Date.parse(a.fim ?? '') || 0));
+        const l = sem[0];
+        const d = descontoPct(l);
+        escolhas.push({ linha: l, motivo: `anuncio sem promocao: a que mais rende entre as propostas (recebe ${brl(l.voceRecebe ?? 0)}${d != null ? `, ${d.toFixed(0)}% de desconto` : ''})` });
+        continue;
+      }
+      const m = propostas.map((l) => motivoParaPularSemPromocao(l, r)).find((x) => x && x.startsWith('sem promocao'));
+      if (m) {
+        pular(m);
+        continue;
+      }
+    }
     if (!boas.length) {
       // o motivo da proposta "mais perto" de passar: a de maior ganho
       const melhor = [...propostas].sort((a, b) => (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity))[0];
@@ -155,6 +199,8 @@ export function validarRegras(entrada: any, atual: RegrasAuto = REGRAS_PADRAO): 
     margemMinimaPct: n(e.margemMinimaPct, atual.margemMinimaPct, 1, 90),
     relampago: typeof e.relampago === 'boolean' ? e.relampago : atual.relampago,
     maxPorRodada: Math.trunc(n(e.maxPorRodada, atual.maxPorRodada, 1, 100)),
+    semPromocao: typeof e.semPromocao === 'boolean' ? e.semPromocao : atual.semPromocao ?? false,
+    descontoMaxPct: n(e.descontoMaxPct, atual.descontoMaxPct ?? 15, 1, 90),
   };
 }
 
