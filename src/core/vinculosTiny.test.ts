@@ -197,3 +197,21 @@ describe('v93: anuncio com variacoes', () => {
     expect(vinculoDoAnuncio('MLB2', { MLB2: { sku: 'X', custo: null } }, un, () => 1)).toEqual({ sku: 'X', custo: null });
   });
 });
+
+import { custoDoDetalhe } from './vinculosTiny';
+
+describe('v94: produto kit no Tiny', () => {
+  const custos: Record<string, number> = { '2902-0071': 30, '2902-0076': 45 };
+  const de = (s: string | null) => (s ? custos[s] ?? null : null);
+  it('kit sem custo proprio = soma dos componentes x quantidade', () => {
+    expect(custoDoDetalhe({ sku: 'kitamor-2', tipo: 'K', precos: { precoCusto: 0 }, kit: [{ produto: { sku: '2902-0071' }, quantidade: 2 }] }, de)).toBe(60);
+    expect(custoDoDetalhe({ sku: 'kitamor-3', kit: [{ produto: { sku: '2902-0076' }, quantidade: 2 }, { produto: { sku: 'X' }, quantidade: 1 }] }, de)).toBeNull();
+  });
+  it('custo proprio vale mais', () => {
+    expect(custoDoDetalhe({ sku: 'K', precos: { precoCusto: 55 }, kit: [{ produto: { sku: '2902-0071' }, quantidade: 2 }] }, de)).toBe(55);
+  });
+  it('vinculo de kit sem custo no cache usa o custo calculado', () => {
+    expect(classificarComVinculo('2902-0071', { sku: 'kitamor-2', custo: 60 }, custos, new Set(['KITAMOR-2'])))
+      .toMatchObject({ estado: 'com_custo', custo: 60, vinculadoNoTiny: true });
+  });
+});

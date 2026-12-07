@@ -5,6 +5,7 @@ import { logger } from '../logger';
 import type { LinhaDePedido } from '../ml/mlClient';
 import {
   buscarProdutoDetalhe,
+  extrairComponentesDoKit,
   listarAnunciosTiny,
   type AnuncioTiny,
   lerPedidoTiny,
@@ -58,6 +59,8 @@ interface ArquivoVinculos {
   atualizadoEm: string | null;
   /** v90: anuncios que o Tiny mostra como "Nao relacionado" (sem produto ligado) */
   naoRelacionados?: Record<string, { skuNoAnuncio: string | null; em: string; origem: 'anuncios' | 'planilha' }>;
+  /** v94: produto do Tiny -> ultima vez que o custo foi procurado no detalhe (nao repete no mesmo dia) */
+  custoConferido?: Record<string, string>;
   /** v91: por que o vinculo de um anuncio nao foi achado na ultima tentativa */
   motivos?: Record<string, string>;
   /** v90: ultima leitura da tela de Anuncios pela API */
@@ -94,7 +97,7 @@ function carregar(): ArquivoVinculos {
       // v93: vinculos aprendidos dos pedidos antes da v93 podiam misturar variacoes diferentes do anuncio; refaz.
       const antigo = !(Number(d?.versao) >= 93);
       if (antigo && d?.porItem) for (const [k, v] of Object.entries<any>(d.porItem)) if ((v?.origem ?? 'pedido') === 'pedido') delete d.porItem[k];
-      cache = { porItem: d?.porItem ?? {}, tentativas: d?.motivos && !antigo ? d?.tentativas ?? {} : {}, versao: 93, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios, motivos: d?.motivos ?? {} };
+      cache = { porItem: d?.porItem ?? {}, tentativas: d?.motivos && !antigo ? d?.tentativas ?? {} : {}, versao: 93, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios, motivos: d?.motivos ?? {}, custoConferido: d?.custoConferido ?? {} };
       return cache;
     }
   } catch {
@@ -240,6 +243,24 @@ export function unidadesPorPedido(linhas: Array<Pick<LinhaDePedido, 'itemId' | '
   return out;
 }
 
+/**
+ * v94: custo de um produto pelo detalhe do Tiny. Kit (ex.: kitamor-2) costuma nao ter custo proprio no Tiny: o custo
+ * e a soma dos produtos do kit x quantidade. null quando falta o custo de algum componente. PURA.
+ */
+export function custoDoDetalhe(detalhe: any, custoDoSku: (sku: string | null) => number | null): number | null {
+  const proprio = normalizarProduto(detalhe).custo;
+  if (proprio != null && proprio > 0) return proprio;
+  const comps = extrairComponentesDoKit(detalhe);
+  if (!comps.length) return null;
+  let total = 0;
+  for (const c of comps) {
+    const cu = custoDoSku(c.sku);
+    if (cu == null || !(cu > 0)) return null;
+    total += cu * c.quantidade;
+  }
+  return Math.round(total * 100) / 100;
+}
+
 /** O pedido do Tiny so prova o vinculo quando tem UM produto. PURA. */
 export function produtoUnico(produtos: ProdutoDoPedidoTiny[]): ProdutoDoPedidoTiny | null {
   return produtos.length === 1 ? produtos[0] : null;
@@ -292,7 +313,7 @@ export async function atualizarVinculos(
     if (!pr.id) return null;
     if (custoPorId.has(pr.id)) return custoPorId.get(pr.id) ?? null;
     let v: number | null = null;
-    try { v = normalizarProduto(await buscarProdutoDetalhe(pr.id)).custo; chamadas++; await pausa(350); } catch { /* sem custo */ }
+    try { v = custoDoDetalhe(await buscarProdutoDetalhe(pr.id), opcoes.custoDoSku ?? (() => null)); chamadas++; await pausa(350); } catch { /* sem custo */ }
     custoPorId.set(pr.id, v);
     return v;
   };
@@ -364,12 +385,13 @@ export async function atualizarVinculos(
     }
     let custo: number | null = null;
     let sku = achou.sku;
-    const conhecido = opcoes.skuConhecido ? opcoes.skuConhecido(sku) : !!sku;
-    if (!conhecido && achou.id) {
+    // v94: le o detalhe sempre que o SKU nao tem custo no cache (kit, produto sem SKU...), nao so quando o SKU e desconhecido
+    const temCusto = opcoes.custoDoSku ? opcoes.custoDoSku(sku) != null : (opcoes.skuConhecido ? opcoes.skuConhecido(sku) : !!sku);
+    if (!temCusto && achou.id) {
       try {
-        const p = normalizarProduto(await buscarProdutoDetalhe(achou.id));
-        custo = p.custo;
-        sku = sku ?? p.sku;
+        const det = await buscarProdutoDetalhe(achou.id);
+        custo = custoDoDetalhe(det, opcoes.custoDoSku ?? (() => null));
+        sku = sku ?? normalizarProduto(det).sku;
         chamadas++;
         await pausa(350);
       } catch (err: any) {
@@ -390,6 +412,34 @@ export async function atualizarVinculos(
   return r;
 }
 
+/** v94: completa o custo dos vinculos guardados sem custo (produto kit ou sem custo proprio). Devolve quantos achou. */
+export async function completarCustos(custoDoSku: (sku: string | null) => number | null, max = 150): Promise<number> {
+  const d = carregar();
+  d.custoConferido = d.custoConferido ?? {};
+  let achados = 0, chamadas = 0;
+  for (const v of Object.values(d.porItem)) {
+    if (chamadas >= max) break;
+    if (!v.produtoId || v.componentes?.length) continue;
+    if (v.custo != null && v.custo > 0) continue;
+    if (custoDoSku(v.sku) != null) continue;
+    const ultima = d.custoConferido[v.produtoId];
+    if (ultima && Date.now() - Date.parse(ultima) < UM_DIA) continue;
+    chamadas++;
+    try {
+      const det = await buscarProdutoDetalhe(v.produtoId);
+      const c = custoDoDetalhe(det, custoDoSku);
+      d.custoConferido[v.produtoId] = new Date().toISOString();
+      if (c != null) { v.custo = c; achados++; }
+    } catch (err: any) {
+      if (err?.status === 429) break;
+    }
+    await pausa(350);
+  }
+  if (chamadas) salvar(d);
+  if (achados) logger.info(`[VINCULOS] custo calculado pelo detalhe/kit do Tiny em ${achados} vinculo(s).`);
+  return achados;
+}
+
 /**
  * Roda em segundo plano (a primeira vez le um pedido do Tiny por anuncio e pode levar alguns minutos).
  * No maximo uma rodada a cada 6 h, a nao ser que `forcar`. `aoTerminar` recebe true quando algo mudou.
@@ -408,9 +458,11 @@ export function agendarVinculos(
     let mudou = false;
     try {
       // v90: primeiro a tela de Anuncios do Tiny (fonte principal); os pedidos so completam o que faltar
-      const a = await atualizarPelosAnuncios({ skuConhecido: opcoes.skuConhecido });
+      const a = await atualizarPelosAnuncios({ skuConhecido: opcoes.skuConhecido, custoDoSku: opcoes.custoDoSku });
+      // v94: vinculos ja guardados cujo produto nao tem custo no cache (kits): calcula pelo detalhe/componentes
+      const k = await completarCustos(opcoes.custoDoSku ?? (() => null));
       const r = await atualizarVinculos(linhas, itemIds, { skuConhecido: opcoes.skuConhecido, custoDoSku: opcoes.custoDoSku });
-      mudou = a.mudou || r.novos + r.conferidos > 0;
+      mudou = a.mudou || k > 0 || r.novos + r.conferidos > 0;
       ultimoErro = null;
     } catch (err: any) {
       ultimoErro = String(err?.message || err);
@@ -456,7 +508,7 @@ export function aplicarAnuncios(
 }
 
 /** v90: le a tela de Anuncios do Tiny pela API e grava os vinculos. Falha da API so fica registrada. */
-export async function atualizarPelosAnuncios(opcoes: { skuConhecido?: (sku: string | null) => boolean } = {}): Promise<{ ok: boolean; mudou: boolean }> {
+export async function atualizarPelosAnuncios(opcoes: { skuConhecido?: (sku: string | null) => boolean; custoDoSku?: (sku: string | null) => number | null } = {}): Promise<{ ok: boolean; mudou: boolean }> {
   const d = carregar();
   let lidos: Awaited<ReturnType<typeof listarAnunciosTiny>>;
   try {
@@ -478,13 +530,14 @@ export async function atualizarPelosAnuncios(opcoes: { skuConhecido?: (sku: stri
   const custoPorProduto = new Map<string, number | null>();
   for (const a of lidos.anuncios) {
     let custo: number | null = null;
-    const conhecido = opcoes.skuConhecido ? opcoes.skuConhecido(a.produto?.sku ?? null) : !!a.produto?.sku;
+    const conhecido = opcoes.custoDoSku ? opcoes.custoDoSku(a.produto?.sku ?? null) != null : opcoes.skuConhecido ? opcoes.skuConhecido(a.produto?.sku ?? null) : !!a.produto?.sku;
     if (a.produto?.id && !conhecido) {
       if (custoPorProduto.has(a.produto.id)) custo = custoPorProduto.get(a.produto.id) ?? null;
       else if (detalhes < 150) {
         try {
-          const p = normalizarProduto(await buscarProdutoDetalhe(a.produto.id));
-          custo = p.custo;
+          const det = await buscarProdutoDetalhe(a.produto.id);
+          const p = normalizarProduto(det);
+          custo = custoDoDetalhe(det, opcoes.custoDoSku ?? (() => null));
           if (!a.produto.sku && p.sku) a.produto.sku = p.sku;
         } catch { /* sem custo do detalhe: segue pelo SKU */ }
         custoPorProduto.set(a.produto.id, custo);
