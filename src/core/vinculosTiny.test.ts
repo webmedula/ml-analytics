@@ -167,3 +167,33 @@ describe('v91: kit desmontado no pedido do Tiny', () => {
     expect(u.get('900|MLB1')).toBe(3);
   });
 });
+
+import { chaveUnidade, unidadesPorVariacao, vinculoDoAnuncio } from './vinculosTiny';
+
+describe('v93: anuncio com variacoes', () => {
+  it('pedido com duas variacoes do mesmo anuncio nao vira kit', () => {
+    const linhas = [
+      { itemId: 'MLB1', variationId: '11', orderId: '10', packId: null, dataCriacao: '2026-12-01', quantidade: 1 },
+      { itemId: 'MLB1', variationId: '12', orderId: '10', packId: null, dataCriacao: '2026-12-01', quantidade: 1 },
+      { itemId: 'MLB1', variationId: '11', orderId: '20', packId: null, dataCriacao: '2026-12-02', quantidade: 1 },
+    ].map((l) => ({ ...l, itemId: chaveUnidade(l) }));
+    const c = candidatosPorAnuncio(linhas);
+    expect(c.get('MLB1#11')).toEqual(['20']);
+    expect(c.get('MLB1#12')).toBeUndefined();
+  });
+
+  it('custo do anuncio = media das variacoes pesada pelas unidades', () => {
+    const vinc = {
+      'MLB1#11': { sku: 'AZUL', custo: null },
+      'MLB1#12': { sku: 'VERM', custo: null },
+    };
+    const custos: Record<string, number> = { AZUL: 10, VERM: 20 };
+    const un = unidadesPorVariacao([
+      { itemId: 'MLB1', variationId: '11', quantidade: 3 },
+      { itemId: 'MLB1', variationId: '12', quantidade: 1 },
+    ]);
+    expect(vinculoDoAnuncio('MLB1', vinc, un, (v) => custos[v.sku!] ?? null)).toEqual({ sku: null, custo: 12.5 });
+    // sem variacoes: o vinculo do proprio anuncio
+    expect(vinculoDoAnuncio('MLB2', { MLB2: { sku: 'X', custo: null } }, un, () => 1)).toEqual({ sku: 'X', custo: null });
+  });
+});

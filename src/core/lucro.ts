@@ -176,7 +176,7 @@ export async function refreshFichas(): Promise<Fichas> {
   const idadeH = atual ? (Date.now() - new Date(atual.atualizadoEm).getTime()) / 3_600_000 : Infinity;
   const margem = atual && idadeH < 6 ? atual : await refreshMargem();
   const [custos, impostos] = await Promise.all([obterCustos(), impostosComCache()]);
-  fichas = montarFichas(margem.anuncios, custos.custos, impostos, new Date(), listarManuais());
+  fichas = montarFichas((getMargem() ?? margem).anuncios, custos.custos, impostos, new Date(), listarManuais());
   logger.info(`[LUCRO] ${Object.keys(fichas.porSku).length} ficha(s); imposto ${fichas.imposto.disponivel ? `${fichas.imposto.percentualGeral}% geral` : 'indisponivel'}.`);
   return fichas;
 }

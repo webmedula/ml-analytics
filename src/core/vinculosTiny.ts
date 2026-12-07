@@ -49,6 +49,9 @@ export interface VinculoTiny {
 }
 
 interface ArquivoVinculos {
+  /** v93: formato do arquivo */
+  versao?: number;
+  /** chave: anuncio (MLB...) ou anuncio#variacao */
   porItem: Record<string, VinculoTiny>;
   /** itemId -> ultima tentativa sem sucesso (nao repete no mesmo dia) */
   tentativas: Record<string, string>;
@@ -88,13 +91,16 @@ function carregar(): ArquivoVinculos {
     if (fs.existsSync(caminho())) {
       const d = JSON.parse(fs.readFileSync(caminho(), 'utf-8'));
       // v91: arquivo de antes da v91 (sem motivos): as tentativas falhas sao refeitas agora, com a leitura de kits.
-      cache = { porItem: d?.porItem ?? {}, tentativas: d?.motivos ? d?.tentativas ?? {} : {}, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios, motivos: d?.motivos ?? {} };
+      // v93: vinculos aprendidos dos pedidos antes da v93 podiam misturar variacoes diferentes do anuncio; refaz.
+      const antigo = !(Number(d?.versao) >= 93);
+      if (antigo && d?.porItem) for (const [k, v] of Object.entries<any>(d.porItem)) if ((v?.origem ?? 'pedido') === 'pedido') delete d.porItem[k];
+      cache = { porItem: d?.porItem ?? {}, tentativas: d?.motivos && !antigo ? d?.tentativas ?? {} : {}, versao: 93, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios, motivos: d?.motivos ?? {} };
       return cache;
     }
   } catch {
     // arquivo corrompido: recomeca do zero (os vinculos sao reaprendidos dos pedidos)
   }
-  cache = { porItem: {}, tentativas: {}, atualizadoEm: null };
+  cache = { porItem: {}, tentativas: {}, atualizadoEm: null, versao: 93 };
   return cache;
 }
 
@@ -132,6 +138,48 @@ export function obterMotivos(): Record<string, string> {
 /** v90: anuncios que o Tiny mostra como "Nao relacionado". */
 export function obterNaoRelacionados(): Record<string, { skuNoAnuncio: string | null; em: string; origem: 'anuncios' | 'planilha' }> {
   return carregar().naoRelacionados ?? {};
+}
+
+/** v93: chave do que foi vendido: o anuncio, ou anuncio#variacao quando o anuncio tem variacoes. PURA. */
+export function chaveUnidade(l: Pick<LinhaDePedido, 'itemId' | 'variationId'>): string {
+  return l.variationId ? `${l.itemId}#${l.variationId}` : l.itemId;
+}
+
+/** v93: unidades vendidas por anuncio#variacao. PURA. */
+export function unidadesPorVariacao(linhas: Array<Pick<LinhaDePedido, 'itemId' | 'variationId' | 'quantidade'>>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const l of linhas) if (l.variationId) out.set(chaveUnidade(l), (out.get(chaveUnidade(l)) ?? 0) + (Number(l.quantidade ?? 0) || 0));
+  return out;
+}
+
+/**
+ * v93: vinculo que vale para o anuncio. Anuncio com variacoes (cada uma com o seu SKU/produto no Tiny): o custo e a
+ * media das variacoes pesada pelas unidades vendidas de cada uma. Sem variacoes: o vinculo do anuncio. PURA.
+ */
+export function vinculoDoAnuncio(
+  itemId: string,
+  vinculos: Record<string, Pick<VinculoTiny, 'sku' | 'custo' | 'origem'>>,
+  unidades: Map<string, number>,
+  custoDe: (v: Pick<VinculoTiny, 'sku' | 'custo'>) => number | null,
+): Pick<VinculoTiny, 'sku' | 'custo'> | undefined {
+  const prefixo = itemId + '#';
+  const variacoes = Object.keys(vinculos).filter((k) => k.startsWith(prefixo));
+  if (!variacoes.length) return vinculos[itemId];
+  let soma = 0, peso = 0, somaSimples = 0, n = 0;
+  const skus = new Set<string>();
+  for (const k of variacoes) {
+    const v = vinculos[k];
+    skus.add(String(v.sku ?? ''));
+    const c = custoDe(v);
+    if (c == null || !(c > 0)) continue;
+    const u = unidades.get(k) ?? 0;
+    soma += c * u; peso += u; somaSimples += c; n++;
+  }
+  const unico = skus.size === 1 ? (vinculos[variacoes[0]].sku ?? null) : null;
+  if (!n) return { sku: vinculos[variacoes[0]].sku ?? null, custo: null };
+  const custo = Math.round((peso > 0 ? soma / peso : somaSimples / n) * 100) / 100;
+  // SKU comum a todas as variacoes: deixa a busca normal pelo SKU; senao, o custo medio vale direto.
+  return unico ? { sku: unico, custo } : { sku: null, custo };
 }
 
 /**
@@ -202,7 +250,7 @@ export function pendentes(itemIds: string[], d: ArquivoVinculos, candidatos: Map
   return itemIds.filter((id) => {
     if (!candidatos.get(id)?.length) return false;
     // v90: o que a tela de Anuncios do Tiny diz (vinculado ou "Nao relacionado") vale mais que o pedido
-    if (d.naoRelacionados?.[id]) return false;
+    if (d.naoRelacionados?.[id] || d.naoRelacionados?.[id.split('#')[0]]) return false;
     if (d.porItem[id]?.origem === 'anuncios' || d.porItem[id]?.origem === 'planilha') return false;
     const v = d.porItem[id];
     if (v && agora - Date.parse(v.verificadoEm) < SETE_DIAS) return false;
@@ -227,6 +275,13 @@ export async function atualizarVinculos(
   const d = carregar();
   let chamadas = 0;
   d.motivos = d.motivos ?? {};
+  // v93: cada variacao do anuncio e uma "unidade" propria (pode ser outro produto no Tiny)
+  linhas = linhas.map((l) => ({ ...l, itemId: chaveUnidade(l) }));
+  const ordem = new Map(itemIds.map((id, i) => [id, i]));
+  const base = (k: string) => k.split('#')[0];
+  itemIds = [...new Set(linhas.map((l) => l.itemId))]
+    .filter((k) => ordem.has(base(k)))
+    .sort((a, b) => (ordem.get(base(a)) ?? 0) - (ordem.get(base(b)) ?? 0));
   const candidatos = candidatosPorAnuncio(linhas);
   const unidades = unidadesPorPedido(linhas);
   // custo de um produto do Tiny: pelo SKU no cache, senao pelo detalhe (guardado para nao repetir)
