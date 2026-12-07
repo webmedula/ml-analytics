@@ -3,7 +3,7 @@ import { logger } from '../logger';
 import { listarProdutos, type ProdutoNormalizado } from '../tiny/tinyClient';
 import { chaveSku } from './custos';
 import type { EstadoDeCusto, LacunaDoAnuncio } from './margem';
-import { statusVinculos, type StatusVinculos } from './vinculosTiny';
+import { obterNaoRelacionados, statusVinculos, type StatusVinculos } from './vinculosTiny';
 import { getMargem, quandoMargemMudar, reaplicarCustosManuais, refreshMargem, type ResultadoMargem } from './margemScan';
 import { buscarDetalhes, type DetalheDoAnuncio } from './anunciosDetalhe';
 import { listarManuais, type CustoManual, type CustosManuais } from './custosManuais';
@@ -105,10 +105,22 @@ export interface LinhaTop {
   ml: DetalheDoAnuncio | null;
 }
 
+/** v90: anuncio que vendeu e nao tem produto ligado no Tiny (ou cujo vinculo o sistema ainda nao conhece). */
+export interface SemVinculo {
+  itemId: string;
+  titulo: string;
+  skuDoMl: string | null;
+  motivo: 'nao_relacionado' | 'desconhecido';
+  custo: number | null;
+  custoOrigem: 'tiny' | 'manual' | null;
+  liquido: number;
+  unidades: number;
+}
+
 export interface DiagnosticoCustos {
   atualizadoEm: string;
   /** v66: produto vinculado a cada anuncio no Tiny (descoberto pelos pedidos) */
-  vinculos?: StatusVinculos & { usados: number };
+  vinculos?: StatusVinculos & { usados: number; semVinculo: SemVinculo[] };
   janelaDias: number;
   cobertura: {
     anuncios: number;
@@ -446,9 +458,23 @@ export function getDiagnostico(): DiagnosticoCustos | null {
 const idsDoTop = (m: ResultadoMargem): string[] =>
   [...m.anuncios].filter((a) => (a.liquido || 0) > 0 || (a.unidades || 0) > 0).sort((a, b) => (b.liquido || 0) - (a.liquido || 0)).slice(0, TOP_N).map((a) => a.itemId);
 
+/** v90: anuncios com venda e sem produto ligado no Tiny, do que mais fatura para o que menos. PURA. */
+export function listarSemVinculo(anuncios: ResultadoMargem['anuncios'], naoRelacionados: Record<string, unknown>, max = 100): SemVinculo[] {
+  return anuncios
+    .filter((a) => !a.vinculadoNoTiny && ((a.liquido || 0) > 0 || (a.unidades || 0) > 0))
+    .sort((a, b) => (b.liquido || 0) - (a.liquido || 0))
+    .slice(0, max)
+    .map((a) => ({
+      itemId: a.itemId, titulo: a.titulo, skuDoMl: a.skuDoMl !== undefined ? a.skuDoMl : a.sku,
+      motivo: naoRelacionados[a.itemId] ? 'nao_relacionado' as const : 'desconhecido' as const,
+      custo: a.custo ?? null, custoOrigem: a.custoOrigem ?? null, liquido: r2(a.liquido || 0), unidades: a.unidades || 0,
+    }));
+}
+
 function comVinculos(d: DiagnosticoCustos): DiagnosticoCustos {
-  const usados = entradas ? entradas.margem.anuncios.filter((a) => a.vinculadoNoTiny).length : 0;
-  return { ...d, vinculos: { ...statusVinculos(), usados } };
+  const anuncios = entradas ? entradas.margem.anuncios : [];
+  const usados = anuncios.filter((a) => a.vinculadoNoTiny).length;
+  return { ...d, vinculos: { ...statusVinculos(), usados, semVinculo: listarSemVinculo(anuncios, obterNaoRelacionados()) } };
 }
 
 function montar(impostos: ImpostosDoBackup): DiagnosticoCustos {

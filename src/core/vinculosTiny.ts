@@ -5,6 +5,8 @@ import { logger } from '../logger';
 import type { LinhaDePedido } from '../ml/mlClient';
 import {
   buscarProdutoDetalhe,
+  listarAnunciosTiny,
+  type AnuncioTiny,
   lerPedidoTiny,
   listarPedidosTiny,
   normalizarProduto,
@@ -37,8 +39,11 @@ export interface VinculoTiny {
   descricao: string | null;
   /** custo lido do detalhe do produto: so preenchido quando o SKU nao esta no cache de custos (ex.: produto sem SKU) */
   custo: number | null;
-  pedidoTiny: string;
+  /** pedido do Tiny que provou o vinculo (origem 'pedido') */
+  pedidoTiny: string | null;
   verificadoEm: string;
+  /** v90: de onde veio: tela de Anuncios do Tiny (API), planilha exportada dela, ou um pedido importado */
+  origem?: 'anuncios' | 'planilha' | 'pedido';
 }
 
 interface ArquivoVinculos {
@@ -46,10 +51,18 @@ interface ArquivoVinculos {
   /** itemId -> ultima tentativa sem sucesso (nao repete no mesmo dia) */
   tentativas: Record<string, string>;
   atualizadoEm: string | null;
+  /** v90: anuncios que o Tiny mostra como "Nao relacionado" (sem produto ligado) */
+  naoRelacionados?: Record<string, { skuNoAnuncio: string | null; em: string; origem: 'anuncios' | 'planilha' }>;
+  /** v90: ultima leitura da tela de Anuncios pela API */
+  fonteAnuncios?: { ok: boolean; em: string; lidos: number; caminho: string | null; erro: string | null };
 }
 
 export interface StatusVinculos {
   vinculados: number;
+  /** v90: quantos vieram da tela de Anuncios do Tiny (API ou planilha) e quantos dos pedidos */
+  porOrigem: { anuncios: number; planilha: number; pedido: number };
+  naoRelacionados: number;
+  fonteAnuncios: ArquivoVinculos['fonteAnuncios'] | null;
   rodando: boolean;
   atualizadoEm: string | null;
   ultimoErro: string | null;
@@ -70,7 +83,7 @@ function carregar(): ArquivoVinculos {
   try {
     if (fs.existsSync(caminho())) {
       const d = JSON.parse(fs.readFileSync(caminho(), 'utf-8'));
-      cache = { porItem: d?.porItem ?? {}, tentativas: d?.tentativas ?? {}, atualizadoEm: d?.atualizadoEm ?? null };
+      cache = { porItem: d?.porItem ?? {}, tentativas: d?.tentativas ?? {}, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios };
       return cache;
     }
   } catch {
@@ -98,7 +111,17 @@ export function obterVinculos(): Record<string, VinculoTiny> {
 
 export function statusVinculos(): StatusVinculos {
   const d = carregar();
-  return { vinculados: Object.keys(d.porItem).length, rodando, atualizadoEm: d.atualizadoEm, ultimoErro };
+  const porOrigem = { anuncios: 0, planilha: 0, pedido: 0 };
+  for (const v of Object.values(d.porItem)) porOrigem[v.origem ?? 'pedido']++;
+  return {
+    vinculados: Object.keys(d.porItem).length, porOrigem, naoRelacionados: Object.keys(d.naoRelacionados ?? {}).length,
+    fonteAnuncios: d.fonteAnuncios ?? null, rodando, atualizadoEm: d.atualizadoEm, ultimoErro,
+  };
+}
+
+/** v90: anuncios que o Tiny mostra como "Nao relacionado". */
+export function obterNaoRelacionados(): Record<string, { skuNoAnuncio: string | null; em: string; origem: 'anuncios' | 'planilha' }> {
+  return carregar().naoRelacionados ?? {};
 }
 
 /**
@@ -144,6 +167,9 @@ export function produtoUnico(produtos: ProdutoDoPedidoTiny[]): ProdutoDoPedidoTi
 export function pendentes(itemIds: string[], d: ArquivoVinculos, candidatos: Map<string, string[]>, agora = Date.now()): string[] {
   return itemIds.filter((id) => {
     if (!candidatos.get(id)?.length) return false;
+    // v90: o que a tela de Anuncios do Tiny diz (vinculado ou "Nao relacionado") vale mais que o pedido
+    if (d.naoRelacionados?.[id]) return false;
+    if (d.porItem[id]?.origem === 'anuncios' || d.porItem[id]?.origem === 'planilha') return false;
     const v = d.porItem[id];
     if (v && agora - Date.parse(v.verificadoEm) < SETE_DIAS) return false;
     const t = d.tentativas[id];
@@ -223,7 +249,7 @@ export async function atualizarVinculos(
     }
     const antes = d.porItem[itemId];
     if (antes) r.conferidos++; else r.novos++;
-    d.porItem[itemId] = { itemId, produtoId: achou.id, sku, descricao: achou.descricao, custo, pedidoTiny, verificadoEm: new Date().toISOString() };
+    d.porItem[itemId] = { itemId, produtoId: achou.id, sku, descricao: achou.descricao, custo, pedidoTiny, verificadoEm: new Date().toISOString(), origem: 'pedido' };
     delete d.tentativas[itemId];
     if ((r.novos + r.conferidos) % 25 === 0) salvar(d);
   }
@@ -251,8 +277,10 @@ export function agendarVinculos(
   void (async () => {
     let mudou = false;
     try {
+      // v90: primeiro a tela de Anuncios do Tiny (fonte principal); os pedidos so completam o que faltar
+      const a = await atualizarPelosAnuncios({ skuConhecido: opcoes.skuConhecido });
       const r = await atualizarVinculos(linhas, itemIds, { skuConhecido: opcoes.skuConhecido });
-      mudou = r.novos + r.conferidos > 0;
+      mudou = a.mudou || r.novos + r.conferidos > 0;
       ultimoErro = null;
     } catch (err: any) {
       ultimoErro = String(err?.message || err);
@@ -263,6 +291,136 @@ export function agendarVinculos(
     try { await aoTerminar(mudou); } catch (err: any) { logger.warn('[VINCULOS] Falha ao reaplicar:', err?.message || err); }
   })();
   return true;
+}
+
+/**
+ * v90: aplica uma lista de anuncios do Tiny (da API ou da planilha) aos vinculos. Substitui os vinculos e os
+ * "Nao relacionado" que vieram dessa mesma origem; nao mexe nos de outra origem. PURA (devolve o arquivo novo).
+ */
+export function aplicarAnuncios(
+  d: ArquivoVinculos,
+  anuncios: Array<{ itemId: string; skuNoAnuncio: string | null; produto: { id: string | null; sku: string | null; descricao: string | null } | null; custo?: number | null }>,
+  origem: 'anuncios' | 'planilha',
+  agora = new Date(),
+): { arquivo: ArquivoVinculos; vinculados: number; naoRelacionados: number } {
+  const em = agora.toISOString();
+  const porItem: Record<string, VinculoTiny> = {};
+  const nao: NonNullable<ArquivoVinculos['naoRelacionados']> = {};
+  // mantem o que veio de outra origem
+  for (const [k, v] of Object.entries(d.porItem)) if ((v.origem ?? 'pedido') !== origem) porItem[k] = v;
+  for (const [k, v] of Object.entries(d.naoRelacionados ?? {})) if (v.origem !== origem) nao[k] = v;
+  let vinculados = 0, naoRel = 0;
+  for (const a of anuncios) {
+    const id = a.itemId.trim().toUpperCase();
+    if (a.produto && (a.produto.id || a.produto.sku)) {
+      porItem[id] = { itemId: id, produtoId: a.produto.id, sku: a.produto.sku, descricao: a.produto.descricao, custo: a.custo ?? null, pedidoTiny: null, verificadoEm: em, origem };
+      delete nao[id];
+      vinculados++;
+    } else {
+      nao[id] = { skuNoAnuncio: a.skuNoAnuncio, em, origem };
+      if (porItem[id] && porItem[id].origem === 'pedido') delete porItem[id];
+      naoRel++;
+    }
+  }
+  return { arquivo: { ...d, porItem, naoRelacionados: nao, atualizadoEm: em }, vinculados, naoRelacionados: naoRel };
+}
+
+/** v90: le a tela de Anuncios do Tiny pela API e grava os vinculos. Falha da API so fica registrada. */
+export async function atualizarPelosAnuncios(opcoes: { skuConhecido?: (sku: string | null) => boolean } = {}): Promise<{ ok: boolean; mudou: boolean }> {
+  const d = carregar();
+  let lidos: Awaited<ReturnType<typeof listarAnunciosTiny>>;
+  try {
+    lidos = await listarAnunciosTiny();
+  } catch (err: any) {
+    d.fonteAnuncios = { ok: false, em: new Date().toISOString(), lidos: 0, caminho: null, erro: `${err?.status ? err.status + ' ' : ''}${err?.message || err}` };
+    salvar(d);
+    logger.warn('[VINCULOS] A API de anuncios do Tiny nao respondeu; seguindo pelos pedidos:', d.fonteAnuncios.erro);
+    return { ok: false, mudou: false };
+  }
+  if (!lidos.anuncios.length) {
+    d.fonteAnuncios = { ok: false, em: new Date().toISOString(), lidos: lidos.brutos, caminho: lidos.caminho, erro: lidos.brutos ? 'a resposta veio num formato que o sistema nao reconheceu (veja /debug/tiny-anuncios)' : 'a API devolveu zero anuncios' };
+    salvar(d);
+    return { ok: false, mudou: false };
+  }
+  // Produto sem SKU (ou com SKU fora do cache de custos): le o custo no detalhe, no maximo 150 por rodada.
+  const comCusto = [] as Array<AnuncioTiny & { custo: number | null }>;
+  let detalhes = 0;
+  const custoPorProduto = new Map<string, number | null>();
+  for (const a of lidos.anuncios) {
+    let custo: number | null = null;
+    const conhecido = opcoes.skuConhecido ? opcoes.skuConhecido(a.produto?.sku ?? null) : !!a.produto?.sku;
+    if (a.produto?.id && !conhecido) {
+      if (custoPorProduto.has(a.produto.id)) custo = custoPorProduto.get(a.produto.id) ?? null;
+      else if (detalhes < 150) {
+        try {
+          const p = normalizarProduto(await buscarProdutoDetalhe(a.produto.id));
+          custo = p.custo;
+          if (!a.produto.sku && p.sku) a.produto.sku = p.sku;
+        } catch { /* sem custo do detalhe: segue pelo SKU */ }
+        custoPorProduto.set(a.produto.id, custo);
+        detalhes++;
+        await pausa(300);
+      }
+    }
+    comCusto.push({ ...a, custo });
+  }
+  const r = aplicarAnuncios(d, comCusto, 'anuncios');
+  r.arquivo.fonteAnuncios = { ok: true, em: new Date().toISOString(), lidos: lidos.anuncios.length, caminho: lidos.caminho, erro: null };
+  cache = r.arquivo;
+  salvar(r.arquivo);
+  logger.info(`[VINCULOS] tela de Anuncios do Tiny: ${r.vinculados} vinculado(s), ${r.naoRelacionados} nao relacionado(s).`);
+  return { ok: true, mudou: true };
+}
+
+/**
+ * v90: le a planilha exportada da tela de Anuncios do Tiny (CSV, com ; ou , ou tab). Precisa das colunas
+ * "Identificador" e "SKU (produto)"; "SKU" (do anuncio) e opcional. PURA.
+ */
+export function lerPlanilhaAnuncios(texto: string): { anuncios: Array<{ itemId: string; skuNoAnuncio: string | null; produto: { id: null; sku: string | null; descricao: null } | null }>; erro: string | null } {
+  const linhas = texto.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim() !== '');
+  if (linhas.length < 2) return { anuncios: [], erro: 'A planilha está vazia.' };
+  const sep = [';', '\t', ','].map((c) => ({ c, n: linhas[0].split(c).length })).sort((a, b) => b.n - a.n)[0].c;
+  const cel = (l: string): string[] => {
+    const out: string[] = []; let atual = ''; let aspas = false;
+    for (let i = 0; i < l.length; i++) {
+      const ch = l[i];
+      if (ch === '"') { if (aspas && l[i + 1] === '"') { atual += '"'; i++; } else aspas = !aspas; }
+      else if (ch === sep && !aspas) { out.push(atual); atual = ''; }
+      else atual += ch;
+    }
+    out.push(atual);
+    return out.map((c) => c.trim());
+  };
+  const norm = (h: string) => h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]/g, '');
+  const cab = cel(linhas[0]).map(norm);
+  const iId = cab.findIndex((h) => h === 'identificador' || h === 'idanuncio' || h === 'codigoanuncio' || h === 'anuncio');
+  const iProd = cab.findIndex((h) => h === 'skuproduto' || h === 'codigoproduto' || h === 'produtorelacionado' || h === 'skudoproduto');
+  const iSku = cab.findIndex((h) => h === 'sku' || h === 'skuanuncio');
+  if (iId < 0 || iProd < 0) return { anuncios: [], erro: 'Não achei as colunas "Identificador" e "SKU (produto)" na primeira linha.' };
+  const anuncios = [];
+  for (const l of linhas.slice(1)) {
+    const c = cel(l);
+    const itemId = (c[iId] ?? '').toUpperCase();
+    if (!/^[A-Z]{3}\d+$/.test(itemId)) continue;
+    const prod = (c[iProd] ?? '').trim();
+    // "Produto relacionado sem SKU": tem vinculo, mas a planilha nao diz qual produto; nao entra (a API ou o pedido resolvem).
+    if (/sem sku/i.test(prod)) continue;
+    const semVinculo = !prod || /^n[aã]o relacionado$/i.test(prod);
+    anuncios.push({ itemId, skuNoAnuncio: iSku >= 0 ? c[iSku] || null : null, produto: semVinculo ? null : { id: null, sku: prod, descricao: null } });
+  }
+  if (!anuncios.length) return { anuncios: [], erro: 'Nenhuma linha com código de anúncio (MLB...).' };
+  return { anuncios, erro: null };
+}
+
+/** v90: grava os vinculos lidos da planilha. */
+export function importarPlanilhaAnuncios(texto: string): { vinculados: number; naoRelacionados: number } {
+  const { anuncios, erro } = lerPlanilhaAnuncios(texto);
+  if (erro) throw new Error(erro);
+  const r = aplicarAnuncios(carregar(), anuncios, 'planilha');
+  cache = r.arquivo;
+  salvar(r.arquivo);
+  logger.info(`[VINCULOS] planilha: ${r.vinculados} vinculado(s), ${r.naoRelacionados} nao relacionado(s).`);
+  return { vinculados: r.vinculados, naoRelacionados: r.naoRelacionados };
 }
 
 /** So para testes. */

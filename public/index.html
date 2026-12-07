@@ -1318,6 +1318,20 @@ async function removerCustoManual(tipo, chave) {
     if (r.diagnostico) { custos = r.diagnostico; renderCustos(); } else await carregarCustos(false);
   } catch (e) { alert(e.message); }
 }
+async function importarPlanilhaVinculos() {
+  const f = document.getElementById('planVinc').files[0];
+  const msg = document.getElementById('planVincMsg');
+  if (!f) { msg.textContent = 'Escolha o arquivo.'; return; }
+  msg.textContent = 'Importando...';
+  try {
+    const buf = await f.arrayBuffer();
+    let texto = new TextDecoder('utf-8').decode(buf);
+    if (texto.includes('\uFFFD')) texto = new TextDecoder('windows-1252').decode(buf);
+    const r = await apiPost('/api/custos/vinculos/planilha', { texto });
+    msg.textContent = r.vinculados + ' vinculado(s), ' + r.naoRelacionados + ' não relacionado(s).';
+    if (r.diagnostico) { custos = r.diagnostico; renderCustos(); } else await carregarCustos(false);
+  } catch (e) { msg.textContent = e.message; }
+}
 function renderCustos() {
   const d = custos, el = document.getElementById('custosBody');
   if (!d) return;
@@ -1337,13 +1351,31 @@ function renderCustos() {
   if (d.achados.length) h += '<div class="insight" style="margin-top:14px"><div>' + d.achados.map(a => '• ' + esc(a)).join('<br>') + '</div></div>';
   if (!im.disponivel && im.motivo) h += '<div class="insight warn" style="margin-top:10px">Imposto: ' + esc(im.motivo) + (im.calculando ? ' <a href="#" onclick="carregarCustos(false); return false">tentar de novo</a>' : '') + '</div>';
   if (im.observacao) h += '<div class="insight warn" style="margin-top:10px">' + esc(im.observacao) + '</div>';
-  // v66: o custo vem do produto vinculado ao anúncio no Tiny (lido dos pedidos que o Tiny importou do ML)
+  // v90: o custo vem do produto ligado ao anúncio na tela Cadastros > Anúncios do Tiny (coluna "SKU (produto)")
   const vin = d.vinculos;
   if (vin) {
-    let tv = 'Produto vinculado no Tiny: ' + vin.usados + ' anúncio(s) usam o custo do produto que o Tiny liga ao anúncio (o mesmo da coluna "SKU (produto)" na tela de Anúncios do Tiny).';
-    if (vin.rodando) tv += ' Ainda procurando os vínculos nos pedidos do Tiny; <a href="#" onclick="carregarCustos(false); return false">recarregue</a> em alguns minutos.';
-    else if (vin.ultimoErro) tv += ' Última busca falhou: ' + esc(vin.ultimoErro);
-    h += '<div class="insight" style="margin-top:10px">' + tv + '</div>';
+    const po = vin.porOrigem || { anuncios: 0, planilha: 0, pedido: 0 };
+    const fa = vin.fonteAnuncios;
+    let tv = '<b>Produto ligado no Tiny:</b> ' + vin.usados + ' anúncio(s) usam o custo do produto que o Tiny liga ao anúncio (coluna "SKU (produto)" da tela de Anúncios do Tiny). ' +
+      'Vínculos conhecidos: ' + po.anuncios + ' lidos da tela de Anúncios do Tiny, ' + po.planilha + ' da planilha, ' + po.pedido + ' pelos pedidos; ' + (vin.naoRelacionados || 0) + ' "Não relacionado" no Tiny.';
+    if (fa && !fa.ok) tv += '<br>A leitura da tela de Anúncios pela API do Tiny não funcionou (' + esc(fa.erro || '') + '). Enquanto isso, importe a planilha abaixo.';
+    if (vin.rodando) tv += '<br>Ainda buscando os vínculos no Tiny; <a href="#" onclick="carregarCustos(false); return false">recarregue</a> em alguns minutos.';
+    else if (vin.ultimoErro) tv += '<br>Última busca falhou: ' + esc(vin.ultimoErro);
+    h += '<div class="insight" style="margin-top:10px"><div>' + tv + '</div></div>';
+
+    const sv = vin.semVinculo || [];
+    if (sv.length) {
+      h += sec('Anúncios que venderam sem produto ligado no Tiny (' + sv.length + ')', '"Não relacionado" = no Tiny, o anúncio não tem produto em "SKU (produto)": ligue o produto lá. "Vínculo não encontrado" = o sistema ainda não sabe qual produto o Tiny liga a ele. Enquanto não tiver vínculo, o custo é procurado pelo SKU do anúncio ou pelo custo digitado aqui.');
+      h += tabela('<th>Anúncio</th><th>SKU no ML</th><th>Situação</th><th class="num">Un. 30d</th><th class="num">Líquido</th><th class="num">Custo usado</th>',
+        sv.map(a => '<tr><td class="title-cell" title="' + esc(a.titulo) + '">' + esc(a.titulo) + '<br><span class="muted" style="font-size:11px">' + esc(a.itemId) + '</span></td>' +
+          '<td>' + esc(a.skuDoMl || 'sem SKU') + '</td>' +
+          '<td>' + (a.motivo === 'nao_relacionado' ? '<span class="tag perdendo">Não relacionado</span>' : '<span class="tag motivo">vínculo não encontrado</span>') + '</td>' +
+          '<td class="num">' + a.unidades + '</td><td class="num">' + fmtMoney(a.liquido) + '</td>' +
+          '<td class="num">' + (a.custo == null ? '—' : fmtMoney(a.custo) + (a.custoOrigem === 'manual' ? ' <span class="tag motivo">manual</span>' : ' <span class="muted">(SKU do anúncio)</span>')) + '</td></tr>'), '');
+    }
+    h += '<details style="margin-top:10px"><summary class="muted">Importar a planilha da tela de Anúncios do Tiny</summary>' +
+      '<div class="muted" style="margin:6px 0">No Tiny: Cadastros &gt; Anúncios &gt; Mercado Livre &gt; mais ações &gt; exportar. Salve como CSV e escolha o arquivo aqui (precisa das colunas "Identificador" e "SKU (produto)"). Vale até a próxima leitura pela API do Tiny, que tem prioridade quando funciona.</div>' +
+      '<input type="file" id="planVinc" accept=".csv,.txt"> <button class="secondary" onclick="importarPlanilhaVinculos()">Importar</button> <span id="planVincMsg" class="muted"></span></details>';
   }
 
   // v54: uma linha por anúncio (o SKU aparece junto), com os dados da Gestão de anúncios do ML e o custo editável

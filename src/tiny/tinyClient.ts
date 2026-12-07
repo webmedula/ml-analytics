@@ -416,3 +416,88 @@ export function produtosDoPedido(detalhe: any): ProdutoDoPedidoTiny[] {
 export async function lerPedidoTiny(id: string | number): Promise<any> {
   return tinyRequest<any>(`/pedidos/${encodeURIComponent(String(id))}`);
 }
+
+// ---------- v90: anuncios do Tiny (tela Cadastros > Anuncios: anuncio do canal -> produto do Tiny) ----------
+
+/** Um anuncio do Tiny: o codigo no canal (MLB...) e o produto do Tiny ligado a ele (null = "Nao relacionado"). */
+export interface AnuncioTiny {
+  itemId: string;
+  idMapeamento: string | null;
+  skuNoAnuncio: string | null;
+  produto: { id: string | null; sku: string | null; descricao: string | null } | null;
+}
+
+const txt = (v: unknown): string | null => (v == null || String(v).trim() === '' ? null : String(v).trim());
+
+/** Procura um codigo de anuncio do ML (MLB123...) nos campos do anuncio, fora do produto. PURA. */
+function acharCodigoMl(a: any): string | null {
+  for (const k of ['identificador', 'idAnuncio', 'idAnuncioEcommerce', 'codigoAnuncio', 'idExterno', 'idNoCanal', 'codigo', 'id_anuncio', 'anuncio', 'itemId']) {
+    const v = txt(a?.[k]);
+    if (v && /^[A-Z]{3}\d+$/i.test(v)) return v.toUpperCase();
+  }
+  for (const [k, v] of Object.entries(a ?? {})) {
+    if (k === 'produto' || k === 'produtoRelacionado') continue;
+    const s = txt(v);
+    if (s && /^MLB\d{6,}$/i.test(s)) return s.toUpperCase();
+  }
+  return null;
+}
+
+/** Normaliza um anuncio do Tiny tolerando nomes de campo. null quando nao acha o codigo do anuncio. PURA. */
+export function normalizarAnuncioTiny(bruto: any): AnuncioTiny | null {
+  const a = bruto?.anuncio ?? bruto?.mapeamento ?? bruto ?? {};
+  const itemId = acharCodigoMl(a);
+  if (!itemId) return null;
+  const p = a.produto ?? a.produtoRelacionado ?? a.produtoErp ?? null;
+  const pid = txt(p?.id ?? a.idProduto ?? a.idProdutoErp);
+  const psku = txt(p?.sku ?? p?.codigo ?? a.skuProduto ?? a.codigoProduto);
+  const produto = pid || psku ? { id: pid, sku: psku, descricao: txt(p?.descricao ?? p?.nome ?? a.descricaoProduto) } : null;
+  return {
+    itemId,
+    idMapeamento: txt(a.idMapeamento ?? a.id),
+    skuNoAnuncio: txt(a.sku ?? a.skuAnuncio ?? a.codigoSku),
+    produto,
+  };
+}
+
+/**
+ * Le os anuncios do Tiny (API publica, recurso /anuncios, que apareceu em set/2026). A documentacao publica
+ * ainda nao descreve a listagem, entao tenta as formas mais provaveis e devolve qual funcionou.
+ */
+export async function listarAnunciosTiny(limite = 5000): Promise<{ anuncios: AnuncioTiny[]; caminho: string; brutos: number }> {
+  const bases = ['/anuncios', '/anuncios?situacao=A'];
+  let ultimoErro: any = null;
+  for (const base of bases) {
+    try {
+      const out: AnuncioTiny[] = [];
+      let brutos = 0;
+      let offset = 0;
+      const tam = 100;
+      for (;;) {
+        const sep = base.includes('?') ? '&' : '?';
+        const r = await tinyRequest<any>(`${base}${sep}limit=${tam}&offset=${offset}`);
+        const itens = extrairProdutos(r).length ? extrairProdutos(r) : Array.isArray(r?.anuncios) ? r.anuncios : [];
+        brutos += itens.length;
+        for (const i of itens) { const n = normalizarAnuncioTiny(i); if (n) out.push(n); }
+        offset += tam;
+        const total = Number(r?.paginacao?.total);
+        if (itens.length < tam || out.length >= limite || (Number.isFinite(total) && offset >= total)) break;
+        await new Promise((res) => setTimeout(res, 250));
+      }
+      if (brutos > 0) return { anuncios: out.slice(0, limite), caminho: base, brutos };
+    } catch (err: any) {
+      ultimoErro = err;
+    }
+  }
+  if (ultimoErro) throw ultimoErro;
+  return { anuncios: [], caminho: bases[0], brutos: 0 };
+}
+
+/** Resposta crua da primeira pagina de /anuncios (para conferir o formato em producao). */
+export async function amostraAnunciosTiny(): Promise<unknown> {
+  try {
+    return { ok: true, resposta: await tinyRequest<any>('/anuncios?limit=3&offset=0') };
+  } catch (err: any) {
+    return { ok: false, status: err?.status ?? null, erro: err?.message || String(err), corpo: err?.corpo ?? null };
+  }
+}
