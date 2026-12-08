@@ -6,6 +6,7 @@ import type { LinhaDePedido } from '../ml/mlClient';
 import { pedidosSozinhosDoAnuncio } from '../db/banco';
 import {
   acharPedidoTinyPorNumero,
+  ultimaBuscaPorNumero,
   buscarProdutoDetalhe,
   extrairComponentesDoKit,
   listarAnunciosTiny,
@@ -445,6 +446,8 @@ export function vendasSozinhasRecentes(linhas: Array<Pick<LinhaDePedido, 'itemId
   return out;
 }
 
+const ultimaBusca = () => ultimaBuscaPorNumero;
+
 /**
  * v95: anuncios sem venda nos ultimos 30 dias: procura uma venda antiga (banco local, ate 12 meses) em que o anuncio
  * foi o unico item, acha o mesmo pedido no Tiny pelo numero e le o produto que o Tiny colocou nele.
@@ -462,7 +465,7 @@ export async function completarPeloHistorico(
     if (chamadas >= max) break;
     if (d.porItem[itemId] || Object.keys(d.porItem).some((k) => k.startsWith(itemId + '#'))) continue;
     if (d.naoRelacionados?.[itemId]) continue;
-    const chaveT = 'hist2:' + itemId; // v96: chave nova refaz hoje as tentativas da v95
+    const chaveT = 'hist3:' + itemId; // v96: chave nova refaz hoje as tentativas da v95
     const t = d.tentativas[chaveT];
     if (t && Date.now() - Date.parse(t) < (recentes.has(itemId) ? UM_DIA : SETE_DIAS)) continue;
     let pedidos: Array<{ orderId: string; quantidade: number }> = [];
@@ -471,18 +474,23 @@ export async function completarPeloHistorico(
     try { pedidos.push(...pedidosSozinhosDoAnuncio(itemId, 3).filter((p) => !pedidos.some((x) => x.orderId === p.orderId))); } catch { /* banco indisponivel: so as recentes */ }
     if (!pedidos.length) { d.tentativas[chaveT] = new Date().toISOString(); d.motivos[itemId] = d.motivos[itemId] ?? 'sem venda registrada deste anuncio'; continue; }
     let feito = false;
+    const tentou: string[] = [];
     for (const p of pedidos) {
       if (chamadas >= max) break;
       chamadas++;
       let idTiny: string | null = null;
-      try { idTiny = await acharPedidoTinyPorNumero(p.orderId); } catch (err: any) { if (err?.status === 429) return novos; }
+      try { idTiny = await acharPedidoTinyPorNumero(p.orderId); } catch (err: any) { if (err?.status === 429) return novos; tentou.push(`${p.orderId}: erro ${err?.status ?? ''}`); }
       await pausa(300);
-      if (!idTiny) continue;
+      if (!idTiny) {
+        const u = ultimaBusca();
+        if (u?.numero === p.orderId) tentou.push(`${p.orderId}: ${u.resultados ? u.resultados + ' pedido(s) no Tiny com outro numero (' + u.numeros.join(', ') + ')' : 'nao existe no Tiny'}`);
+        continue;
+      }
       chamadas++;
       let produtos: ProdutoDoPedidoTiny[] = [];
-      try { produtos = produtosDoPedido(await lerPedidoTiny(idTiny)); } catch (err: any) { if (err?.status === 429) return novos; continue; }
+      try { produtos = produtosDoPedido(await lerPedidoTiny(idTiny)); } catch (err: any) { if (err?.status === 429) return novos; tentou.push(`pedido ${idTiny} do Tiny: erro ao ler`); continue; }
       await pausa(300);
-      if (!produtos.length) continue;
+      if (!produtos.length) { tentou.push(`pedido ${idTiny} do Tiny sem produto nos itens`); continue; }
       const em = new Date().toISOString();
       if (produtos.length === 1 && Math.abs((produtos[0].quantidade ?? 1) / (p.quantidade || 1) - 1) < 1e-9) {
         const pr = produtos[0];
@@ -507,7 +515,7 @@ export async function completarPeloHistorico(
       novos++; feito = true;
       break;
     }
-    if (!feito) { d.tentativas[chaveT] = new Date().toISOString(); d.motivos[itemId] = 'vendas antigas deste anuncio nao achadas no Tiny'; }
+    if (!feito) { d.tentativas[chaveT] = new Date().toISOString(); d.motivos[itemId] = 'vendas deste anuncio nao achadas no Tiny' + (tentou.length ? ': ' + tentou.join('; ') : ''); }
     if (novos && novos % 20 === 0) salvar(d);
   }
   if (chamadas) salvar(d);

@@ -383,8 +383,17 @@ export async function acharPedidoTinyPorNumero(numero: string): Promise<string |
     const n = normalizarPedidoResumo(i);
     if (n && n.numerosNoCanal.includes(numero)) return n.id;
   }
+  // v99: o Tiny as vezes guarda o numero com prefixo/sufixo (ex.: carrinho, "-1"); com UM resultado so, ele e o pedido.
+  if (itens.length === 1) {
+    const n = normalizarPedidoResumo(itens[0]);
+    if (n && n.numerosNoCanal.some((x) => x.includes(numero) || numero.includes(x))) return n.id;
+  }
+  ultimaBuscaPorNumero = { numero, resultados: itens.length, numeros: itens.map((i) => normalizarPedidoResumo(i)?.numerosNoCanal ?? []).flat().slice(0, 5) };
   return null;
 }
+
+/** v99: o que a ultima busca sem sucesso devolveu (para o motivo na aba Custos). */
+export let ultimaBuscaPorNumero: { numero: string; resultados: number; numeros: string[] } | null = null;
 
 /** Lista pedidos do Tiny entre duas datas (AAAA-MM-DD), paginando ate `limite`. */
 export async function listarPedidosTiny(dataInicial: string, dataFinal: string, limite = 5000): Promise<PedidoTinyResumo[]> {
