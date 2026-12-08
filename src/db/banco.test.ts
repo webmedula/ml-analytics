@@ -79,7 +79,12 @@ describe('banco com dados reais', () => {
       { orderId: 'Q2', itemId: 'MLB77', dataCriacao: hoje, status: 'paid', quantidade: 1, precoUnitario: 90, saleFee: 9, valor: 90, shipmentId: null, precoCheio: null },
     ] as any, new Map());
     const r = vendasPorPrecoPago(30, 'MLB77').sort((a, b) => (a.precoCheio ?? 0) - (b.precoCheio ?? 0));
-    expect(r).toEqual([{ itemId: 'MLB77', preco: 90, precoCheio: null, unidades: 1 }, { itemId: 'MLB77', preco: 90, precoCheio: 100, unidades: 2 }]);
+    expect(r).toEqual([{ itemId: 'MLB77', preco: 90, precoCheio: null, unidades: 1, origem: null }, { itemId: 'MLB77', preco: 90, precoCheio: 100, unidades: 2, origem: 'venda' }]);
+    // v104: sem preco cheio na venda, usa a foto diaria do anuncio no dia (ou antes)
+    abrirBanco().prepare("INSERT INTO fotos_anuncios (data, item_id, preco) VALUES (?, 'MLB77', 120)").run(new Date(Date.now() - 86400000).toISOString().slice(0, 10));
+    const r2 = vendasPorPrecoPago(30, 'MLB77').find((x) => x.origem === 'foto');
+    expect(r2).toEqual({ itemId: 'MLB77', preco: 90, precoCheio: 120, unidades: 1, origem: 'foto' });
+    abrirBanco().prepare("DELETE FROM fotos_anuncios WHERE item_id = 'MLB77'").run();
     abrirBanco().prepare("DELETE FROM vendas WHERE item_id = 'MLB77'").run();
   });
 

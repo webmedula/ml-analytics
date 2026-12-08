@@ -666,13 +666,24 @@ export function enviosDoAnuncio(itemId: string, n = 5): Array<{ orderId: string;
   return r.map((x) => ({ orderId: String(x.o), shipmentId: String(x.s), quantidade: Number(x.q) || 1, frete: x.f }));
 }
 
-/** v103: vendas dos ultimos `dias` por anuncio e preco pago, com o preco cheio gravado (null quando o ML nao mandou). */
-export interface VendaPorPrecoPago { itemId: string; preco: number; precoCheio: number | null; unidades: number }
+/**
+ * v103/v104: vendas dos ultimos `dias` por anuncio e preco pago, com o preco cheio. O pedido do ML nao traz o preco cheio
+ * (full_unit_price vem vazio), entao a v104 usa o preco cheio do anuncio NO DIA da venda, das fotos diarias
+ * (fotos_anuncios.preco; senao promocoes_fotos.preco_cheio), do dia da venda ou do mais proximo antes dele.
+ * `origem`: 'venda' = veio no pedido; 'foto' = foto do dia; null = sem referencia.
+ */
+export interface VendaPorPrecoPago { itemId: string; preco: number; precoCheio: number | null; unidades: number; origem?: 'venda' | 'foto' | null }
 export function vendasPorPrecoPago(dias = 30, itemId?: string): VendaPorPrecoPago[] {
   const desde = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10);
   const r = abrirBanco().prepare(`
-    SELECT item_id AS i, ROUND(preco_unitario,2) AS p, MAX(preco_cheio) AS c, COALESCE(SUM(COALESCE(quantidade,1)),0) AS u
-    FROM vendas WHERE data >= ? AND COALESCE(status,'') <> 'cancelled' AND preco_unitario > 0 ${itemId ? 'AND item_id = ?' : ''}
-    GROUP BY item_id, ROUND(preco_unitario,2), preco_cheio IS NULL`).all(...(itemId ? [desde, itemId] : [desde])) as Array<{ i: string; p: number; c: number | null; u: number }>;
-  return r.map((x) => ({ itemId: String(x.i), preco: Number(x.p), precoCheio: x.c == null ? null : Number(x.c), unidades: Number(x.u) }));
+    WITH v AS (
+      SELECT v.item_id AS i, ROUND(v.preco_unitario,2) AS p, COALESCE(v.quantidade,1) AS q, v.preco_cheio AS pc,
+        (SELECT f.preco FROM fotos_anuncios f WHERE f.item_id = v.item_id AND f.data <= v.data AND f.preco > 0 ORDER BY f.data DESC LIMIT 1) AS fa,
+        (SELECT pf.preco_cheio FROM promocoes_fotos pf WHERE pf.item_id = v.item_id AND substr(pf.tirada_em,1,10) <= v.data AND pf.preco_cheio > 0 ORDER BY pf.tirada_em DESC LIMIT 1) AS fp
+      FROM vendas v WHERE v.data >= ? AND COALESCE(v.status,'') <> 'cancelled' AND v.preco_unitario > 0 ${itemId ? 'AND v.item_id = ?' : ''}
+    )
+    SELECT i, p, ROUND(COALESCE(pc, fa, fp),2) AS c, CASE WHEN pc IS NOT NULL THEN 'venda' WHEN COALESCE(fa, fp) IS NOT NULL THEN 'foto' ELSE NULL END AS o,
+      SUM(q) AS u
+    FROM v GROUP BY i, p, c, o`).all(...(itemId ? [desde, itemId] : [desde])) as Array<{ i: string; p: number; c: number | null; o: 'venda' | 'foto' | null; u: number }>;
+  return r.map((x) => ({ itemId: String(x.i), preco: Number(x.p), precoCheio: x.c == null ? null : Number(x.c), unidades: Number(x.u), origem: x.o ?? null }));
 }
