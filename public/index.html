@@ -1356,7 +1356,7 @@ async function importarPlanilhaVinculos() {
 function celPromocao(p) {
   if (!p) return '<td class="num muted">—</td>';
   if (!p.desconto) return '<td class="num muted" style="font-size:12px">sem promoção</td>';
-  return '<td class="num"><b style="color:var(--red)">−' + fmtMoney(p.desconto) + '</b><br><span class="muted" style="font-size:11px">' + p.unidadesEmPromocao + ' de ' + p.unidades + ' un. · ' + fmtPct(p.pctDoCheio) + ' do preço cheio</span></td>';
+  return '<td class="num"><b style="color:var(--red)">−' + fmtMoney(p.desconto) + '</b><br><span class="muted" style="font-size:11px">' + p.unidadesEmPromocao + ' de ' + p.unidades + ' un. · ' + fmtPct(p.pctDoCheio) + ' do preço cheio' + (p.estimado ? ' · <span title="Parte das vendas veio sem o preço cheio; usei o preço cheio de hoje do anúncio">estimado</span>' : '') + '</span></td>';
 }
 function renderCustos() {
   const d = custos, el = document.getElementById('custosBody');
