@@ -1454,7 +1454,7 @@ function renderCustos() {
       d.importacao.semCustoNoTinyComNota.map(x => '<tr><td><b>' + esc(x.sku) + '</b> <span class="muted">' + esc(x.descricao) + '</span></td><td class="num">' + fmtMoney(x.custoNota) + '</td><td>' + esc(x.ultimaEntrada) + '</td></tr>'));
   }
 
-  h += sec('Preço de custo e custo médio diferentes no Tiny', 'Um dos dois está velho ou foi digitado errado. A margem usa o preço de custo.');
+  h += sec('Preço de custo e custo médio diferentes no Tiny', 'Um dos dois está velho ou foi digitado errado. A margem usa o custo médio (o Tiny atualiza a cada compra); o preço de custo só entra quando o produto não tem custo médio.');
   h += tabela('<th>Produto</th><th class="num">Preço de custo</th><th class="num">Custo médio</th><th class="num">Diferença</th><th class="num">Líquido ' + d.janelaDias + 'd</th>',
     d.divergenciasTiny.map(x => '<tr><td><b>' + esc(x.sku) + '</b> <span class="muted">' + esc(x.descricao) + '</span></td><td class="num">' + fmtMoney(x.custoPreco) + '</td><td class="num">' + fmtMoney(x.custoMedio) + '</td><td class="num">' + (x.diferencaPct > 0 ? '+' : '') + fmtPct(x.diferencaPct) + '</td><td class="num">' + fmtMoney(x.liquido) + '</td></tr>'));
 

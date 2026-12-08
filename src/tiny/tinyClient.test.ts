@@ -35,8 +35,9 @@ describe('normalizarProduto', () => {
     expect(normalizarProduto({ sku: 'A', precoCusto: 'abc' }).custo).toBeNull();
   });
 
-  it('prefere precoCusto sobre o custo medio quando os dois existem', () => {
-    expect(normalizarProduto({ sku: 'A', precoCusto: 10, precoCustoMedio: 8 }).custo).toBe(10);
+  it('v105: prefere o custo medio sobre o precoCusto quando os dois existem; sem medio, usa o precoCusto', () => {
+    expect(normalizarProduto({ sku: 'A', precoCusto: 10, precoCustoMedio: 8 }).custo).toBe(8);
+    expect(normalizarProduto({ sku: 'A', precoCusto: 10, precoCustoMedio: 0 }).custo).toBe(10);
   });
 
   it('desembrulha o produto quando vem aninhado', () => {
@@ -86,9 +87,9 @@ describe('procurarCamposDeCusto', () => {
 });
 
 describe('normalizarProduto v50: os dois custos e o tipo separados', () => {
-  it('devolve preco de custo, custo medio e tipo sem mudar o custo usado na margem', () => {
+  it('devolve preco de custo, custo medio e tipo; a margem usa o custo medio (v105)', () => {
     const p = normalizarProduto({ sku: 'A', tipo: 'k', precos: { precoCusto: '10,50', precoCustoMedio: 12 } });
-    expect(p).toMatchObject({ custo: 10.5, custoPreco: 10.5, custoMedio: 12, tipo: 'K' });
+    expect(p).toMatchObject({ custo: 12, custoPreco: 10.5, custoMedio: 12, tipo: 'K' });
     expect(normalizarProduto({ sku: 'B', precoCustoMedio: 9 })).toMatchObject({ custo: 9, custoPreco: null, custoMedio: 9, tipo: null });
   });
 });
