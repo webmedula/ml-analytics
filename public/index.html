@@ -114,6 +114,8 @@
 .vid-foto.on { opacity: 1; }
 .vid-foto img { width: 72px; height: 72px; object-fit: contain; background: #fff; border: 2px solid var(--border); border-radius: 8px; }
 .vid-foto.on img { border-color: var(--mcs-laranja); }
+.vid-foto i { position: absolute; bottom: 4px; left: 4px; background: var(--mcs-info); color: #fff; font-size: 9px; font-style: normal; line-height: 14px; padding: 0 4px; border-radius: 4px; }
+.vid-foto u { position: absolute; top: -6px; right: -6px; background: #fff; color: var(--muted); border: 1px solid var(--border); font-size: 11px; line-height: 16px; width: 16px; text-align: center; border-radius: 50%; text-decoration: none; }
 .vid-foto b { position: absolute; top: -6px; left: -6px; background: var(--mcs-laranja); color: #fff; font-size: 11px; line-height: 18px; width: 18px; text-align: center; border-radius: 50%; }
 .vid-player { width: 270px; aspect-ratio: 9/16; background: #111; border-radius: 12px; }
 .vid-aviso { color: var(--mcs-aviso); font-size: 12px; }
@@ -2031,6 +2033,8 @@ let vidBlob = {};              // itemId -> { url, geradoEm }
 let vidRefazer = {};           // itemId -> editor aberto para refazer
 let vidRoteiro = {};           // v81: itemId -> roteiro da IA ({ pendente } enquanto escreve, { erro } se falhou)
 let vidVoz = null;              // v79: { ia, provedor, vozes, padrao } do servidor
+let vidIa = {};                // v97: itemId -> { ligada, estilos, custo, maximo, imagens } (imagens criadas por IA)
+let vidIaBlob = {};            // 'itemId/id' -> endereço local da imagem já baixada
 let vidFotos = {};             // v77: itemId -> endereços das fotos escolhidas, na ordem do clique
 let vidTimer = null;
 const VID_SITUACAO = { gerando: 'Gerando…', pronto: 'Para revisar', aprovado: 'Aprovado', publicado: 'Publicado', erro: 'Deu erro' };
@@ -2090,6 +2094,7 @@ async function abrirVideo(itemId) {
   const a = videos.anuncios.find(x => x.itemId === itemId);
   if (!vidFicha[itemId] && (!a.video || a.video.situacao === 'erro')) {
     await lerFichaVid(itemId);
+    if (!vidFicha[itemId].erro) await carregarImagensIa(itemId);
     if (vidAberto === itemId) renderVideos();
     // v81: com a IA ligada, o roteiro já vem escrito por ela (o servidor guarda; não repete a cada abertura)
     if (vidVoz && vidVoz.ia && !vidFicha[itemId].erro && !vidRoteiro[itemId] && !a.video) {
@@ -2111,7 +2116,7 @@ function editorDoVideo(a, refazendo) {
   const daIa = rt && rt.cenas && rt.cenas.length ? { titulo: rt.titulo, beneficios: rt.cenas.map(c => c.texto), falas: [rt.falaAbertura || vidFalaDe(rt.titulo)].concat(rt.cenas.map(c => c.fala || vidFalaDe(c.texto)), [rt.falaFinal || 'Veja todos os detalhes no anúncio.']), comPreco: false } : null;
   const base = refazendo && a.video ? a.video : (daIa || { titulo: f.tituloSugerido || f.titulo, beneficios: f.beneficiosSugeridos || [], comPreco: false });
   const avisoIa = rt && rt.erro && !(refazendo && a.video) ? '<div class="vid-aviso">A IA não conseguiu escrever o roteiro (' + esc(rt.erro) + '). Abaixo está a sugestão simples, tirada da descrição; revise antes de gerar.</div>' : '';
-  if (!vidFotos[a.itemId]) vidFotos[a.itemId] = (refazendo && a.video && a.video.fotos && a.video.fotos.length ? a.video.fotos.filter(u => (f.fotos || []).includes(u)) : (f.fotos || []).slice(0, 5));
+  if (!vidFotos[a.itemId]) vidFotos[a.itemId] = (refazendo && a.video && a.video.fotos && a.video.fotos.length ? a.video.fotos.filter(u => (f.fotos || []).includes(u) || /^ia:/.test(u)) : (f.fotos || []).slice(0, 5));
   const esc_ = vidFotos[a.itemId];
   // v79: falas do locutor. Guardadas como [abertura, uma por benefício, final].
   // v80: sem fala escrita, o locutor já vem com o título, os benefícios e um fecho. Quem não quer narração limpa.
@@ -2125,7 +2130,7 @@ function editorDoVideo(a, refazendo) {
     : '<div class="muted">🎙 Narração: ainda falta ligar o serviço de voz neste servidor. Enquanto isso as falas ficam guardadas, mas o vídeo sai sem voz.</div>';
   return '<div class="vid-editor"><div class="campos">' +
     '<div class="muted">Fotos do vídeo: clique para tirar ou pôr. O número é a ordem; a 1 abre e fecha o vídeo, as outras acompanham os benefícios. Até 5.</div>' +
-    '<div class="vid-fotos">' + (f.fotos || []).map((u, i) => { const n = esc_.indexOf(u); return '<span class="vid-foto' + (n >= 0 ? ' on' : '') + '" onclick="vidAlternarFoto(\'' + a.itemId + '\',' + i + ')"><img src="' + esc(u) + '" loading="lazy">' + (n >= 0 ? '<b>' + (n + 1) + '</b>' : '') + '</span>'; }).join('') + '</div>' +
+    '<div class="vid-fotos">' + vidFaixa(a.itemId) + '</div>' + vidBlocoIa(a.itemId) +
     avisoIa +
     (vz.ia ? '<div class="row"><button class="secondary" id="vidIaBtn" onclick="roteiroIa(\'' + a.itemId + '\')">✨ Escrever outro roteiro com IA</button><span class="muted">' + (daIa && !(refazendo && a.video) ? 'Este roteiro foi escrito pela IA a partir do anúncio. Revise antes de gerar.' : 'Preenche o título, os benefícios e as falas a partir do anúncio. Você revisa antes de gerar.') + '</span></div>' : '<div class="muted">A IA não está ligada neste painel; as sugestões abaixo vêm direto da descrição.</div>') +
     '<div class="muted">Título (curto; aparece na abertura e no final):</div>' +
@@ -2177,6 +2182,7 @@ function painelDoVideo(a) {
 async function refazerVideo(itemId) {
   vidRefazer[itemId] = true;
   if (!vidFicha[itemId]) { renderVideos(); await lerFichaVid(itemId); }
+  if (!vidIa[itemId] && !vidFicha[itemId].erro) await carregarImagensIa(itemId);
   renderVideos();
 }
 
@@ -2210,18 +2216,81 @@ async function gerarVideo(itemId) {
     carregarVideos();
   } catch (e) { alertaVid(e.message); }
 }
+/** v97: fotos do anúncio + imagens criadas por IA, na ordem em que aparecem na faixa. */
+function vidTodas(itemId) {
+  const f = vidFicha[itemId] || {}; const ia = (vidIa[itemId] && vidIa[itemId].imagens) || [];
+  return (f.fotos || []).concat(ia.map(x => 'ia:' + x.id));
+}
+function vidFaixa(itemId) {
+  const l = vidFotos[itemId] || [];
+  return vidTodas(itemId).map((u, i) => {
+    const n = l.indexOf(u); const ia = /^ia:/.test(u);
+    const src = ia ? (vidIaBlob[itemId + '/' + u.slice(3)] || '') : u;
+    return '<span class="vid-foto' + (n >= 0 ? ' on' : '') + '" onclick="vidAlternarFoto(\'' + itemId + '\',' + i + ')"><img src="' + esc(src) + '" loading="lazy">' + (n >= 0 ? '<b>' + (n + 1) + '</b>' : '') +
+      (ia ? '<i>IA</i><u title="Apagar esta imagem" onclick="event.stopPropagation();apagarImagemIa(\'' + itemId + '\',\'' + u.slice(3) + '\')">×</u>' : '') + '</span>';
+  }).join('');
+}
+function vidRedesenharFaixa(itemId) { const el = document.querySelector('.vid-fotos'); if (el && vidAberto === itemId) el.innerHTML = vidFaixa(itemId); }
 /** v77: põe ou tira a foto do vídeo sem perder o que já foi digitado. */
 function vidAlternarFoto(itemId, i) {
-  const f = vidFicha[itemId]; if (!f) return;
-  const u = f.fotos[i]; const l = vidFotos[itemId] || (vidFotos[itemId] = []);
+  const u = vidTodas(itemId)[i]; if (!u) return;
+  const l = vidFotos[itemId] || (vidFotos[itemId] = []);
   const n = l.indexOf(u);
   if (n >= 0) { if (l.length > 1) l.splice(n, 1); } else if (l.length < 5) l.push(u);
-  document.querySelectorAll('.vid-foto').forEach((el, k) => {
-    const pos = l.indexOf(f.fotos[k]);
-    el.classList.toggle('on', pos >= 0);
-    const b = el.querySelector('b'); if (b) b.remove();
-    if (pos >= 0) { const nb = document.createElement('b'); nb.textContent = pos + 1; el.appendChild(nb); }
-  });
+  vidRedesenharFaixa(itemId);
+}
+/** v97: bloco "melhorar foto": recorta o produto e põe num fundo de estúdio, feito no próprio servidor, sem custo. */
+function vidBlocoIa(itemId) {
+  const c = vidIa[itemId]; const f = vidFicha[itemId] || {};
+  if (!c) return '';
+  if (!c.ligada) return '<div class="muted">✨ Melhorar foto (recorte do produto com fundo de estúdio): ainda não está disponível neste servidor.</div>';
+  const temPago = (c.estilos || []).some(e => e.pago);
+  return '<div class="row"><label class="muted">✨ Melhorar a <select class="mini" id="vidIaFoto">' + (f.fotos || []).map((u, i) => '<option value="' + i + '">foto ' + (i + 1) + '</option>').join('') + '</select></label>' +
+    '<select class="mini" id="vidIaEstilo" onchange="vidIaTrocouEstilo()">' + (c.estilos || []).map(e => '<option value="' + esc(e.id) + '" data-pago="' + (e.pago ? 1 : 0) + '">' + esc(e.nome) + '</option>').join('') + '</select>' +
+    (temPago ? '<input class="txt" id="vidIaPedido" maxlength="200" style="max-width:280px;display:none" placeholder="Pedido extra (opcional), ex.: num caminhão à noite">' : '') +
+    '<button class="secondary" id="vidIaImgBtn" onclick="criarImagemIa(\'' + itemId + '\')">Criar imagem</button></div>' +
+    '<div class="muted" id="vidIaNota" data-custo="' + esc(fmtMoney(c.custo)) + '">' + VID_NOTA_GRATIS + '</div>' +
+    '<div class="vid-aviso" id="vidIaAviso"></div>';
+}
+const VID_NOTA_GRATIS = 'Sem custo: o servidor recorta o produto da foto e põe num fundo de estúdio com sombra, em poucos segundos. Funciona melhor em foto limpa, só com o produto; em arte com texto o recorte sai ruim. A imagem aparece na faixa acima com a etiqueta IA; clique nela para pôr no vídeo.';
+function vidIaTrocouEstilo() {
+  const sel = document.getElementById('vidIaEstilo'); const nota = document.getElementById('vidIaNota'); const ped = document.getElementById('vidIaPedido');
+  const pago = sel && sel.selectedOptions[0] && sel.selectedOptions[0].dataset.pago === '1';
+  if (ped) ped.style.display = pago ? '' : 'none';
+  if (nota) nota.textContent = pago ? 'Este estilo usa a IA do Google e custa cerca de ' + nota.dataset.custo + ' por imagem. Confira se o produto ficou igual ao real antes de usar.' : VID_NOTA_GRATIS;
+}
+async function carregarImagensIa(itemId) {
+  try { vidIa[itemId] = await api('/api/videos/' + encodeURIComponent(itemId) + '/imagens'); } catch (e) { vidIa[itemId] = { ligada: false, imagens: [] }; }
+  for (const x of vidIa[itemId].imagens || []) await baixarImagemIa(itemId, x.id);
+}
+async function baixarImagemIa(itemId, id) {
+  if (vidIaBlob[itemId + '/' + id]) return;
+  try {
+    const headers = {}; if (apiKey()) headers['x-api-key'] = apiKey();
+    const res = await fetch('/api/videos/' + encodeURIComponent(itemId) + '/imagens/' + id, { headers });
+    if (res.ok) vidIaBlob[itemId + '/' + id] = URL.createObjectURL(await res.blob());
+  } catch (e) { /* fica sem miniatura */ }
+}
+async function criarImagemIa(itemId) {
+  const f = vidFicha[itemId]; const btn = document.getElementById('vidIaImgBtn'); const av = document.getElementById('vidIaAviso');
+  if (!f || !btn) return;
+  btn.disabled = true; btn.textContent = 'Criando…'; if (av) av.textContent = '';
+  try {
+    const nova = await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/imagens', { foto: f.fotos[Number(document.getElementById('vidIaFoto').value) || 0], estilo: document.getElementById('vidIaEstilo').value, pedido: (document.getElementById('vidIaPedido') || {}).value || '' });
+    (vidIa[itemId].imagens = vidIa[itemId].imagens || []).push(nova);
+    await baixarImagemIa(itemId, nova.id);
+    vidRedesenharFaixa(itemId);
+  } catch (e) { const a2 = document.getElementById('vidIaAviso'); if (a2) a2.textContent = 'Não consegui criar a imagem: ' + e.message; }
+  finally { const b = document.getElementById('vidIaImgBtn'); if (b) { b.disabled = false; b.textContent = 'Criar imagem'; } }
+}
+async function apagarImagemIa(itemId, id) {
+  try {
+    const headers = {}; if (apiKey()) headers['x-api-key'] = apiKey();
+    await fetch('/api/videos/' + encodeURIComponent(itemId) + '/imagens/' + id, { method: 'DELETE', headers });
+    vidIa[itemId].imagens = (vidIa[itemId].imagens || []).filter(x => x.id !== id);
+    const l = vidFotos[itemId] || []; const n = l.indexOf('ia:' + id); if (n >= 0 && l.length > 1) l.splice(n, 1);
+    vidRedesenharFaixa(itemId);
+  } catch (e) { alertaVid('Não consegui apagar: ' + e.message); }
 }
 /** v78: toca a trilha escolhida (ou para, se já estiver tocando). */
 let vidAudio = null;
