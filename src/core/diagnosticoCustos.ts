@@ -469,7 +469,8 @@ export function listarSemVinculo(anuncios: ResultadoMargem['anuncios'], naoRelac
     .map((a) => ({
       itemId: a.itemId, titulo: a.titulo, skuDoMl: a.skuDoMl !== undefined ? a.skuDoMl : a.sku,
       motivo: naoRelacionados[a.itemId] ? 'nao_relacionado' as const : 'desconhecido' as const,
-      detalhe: motivos[a.itemId] ?? null,
+      // v99: motivo do anuncio ou das variacoes dele (anuncio com cores)
+      detalhe: [motivos[a.itemId], ...Object.entries(motivos).filter(([k]) => k.startsWith(a.itemId + '#')).map(([k, v]) => `variação ${k.split('#')[1]}: ${v}`)].filter(Boolean).join(' | ') || null,
       custo: a.custo ?? null, custoOrigem: a.custoOrigem ?? null, liquido: r2(a.liquido || 0), unidades: a.unidades || 0,
     }));
 }
