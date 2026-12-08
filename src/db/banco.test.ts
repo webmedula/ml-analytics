@@ -71,6 +71,18 @@ describe('banco com dados reais', () => {
     expect(out[1].frete).toBeCloseTo(15, 2);
   });
 
+  it('v103: vendas por preco pago agrupam por anuncio e preco (SQL roda)', async () => {
+    const { vendasPorPrecoPago } = await import('./banco');
+    const hoje = new Date().toISOString();
+    gravarVendas([
+      { orderId: 'Q1', itemId: 'MLB77', dataCriacao: hoje, status: 'paid', quantidade: 2, precoUnitario: 90, saleFee: 9, valor: 180, shipmentId: null, precoCheio: 100 },
+      { orderId: 'Q2', itemId: 'MLB77', dataCriacao: hoje, status: 'paid', quantidade: 1, precoUnitario: 90, saleFee: 9, valor: 90, shipmentId: null, precoCheio: null },
+    ] as any, new Map());
+    const r = vendasPorPrecoPago(30, 'MLB77').sort((a, b) => (a.precoCheio ?? 0) - (b.precoCheio ?? 0));
+    expect(r).toEqual([{ itemId: 'MLB77', preco: 90, precoCheio: null, unidades: 1 }, { itemId: 'MLB77', preco: 90, precoCheio: 100, unidades: 2 }]);
+    abrirBanco().prepare("DELETE FROM vendas WHERE item_id = 'MLB77'").run();
+  });
+
   it('regravar a mesma venda NAO duplica — e o que permite acumular historico', () => {
     const r = gravarVendas(linhas as any, new Map());
     expect(r.novas).toBe(0);

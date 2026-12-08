@@ -12,7 +12,7 @@ import { getMargem, obterSkusDosAnuncios, reaplicarVinculos, refreshMargem } fro
 import { importarPlanilhaAnuncios, obterMotivos, obterVinculos, statusVinculos } from '../core/vinculosTiny';
 import { amostraAnunciosTiny } from '../tiny/tinyClient';
 import { freteNoEnvioDoComprador } from '../core/freteVendedor';
-import { enviosDoAnuncio } from '../db/banco';
+import { enviosDoAnuncio, vendasPorPrecoPago } from '../db/banco';
 import { getItemsAttributes, getShipmentCost, getShipmentCostsRaw } from '../ml/mlClient';
 import { obterDiagnostico, remontarComCustosManuais } from '../core/diagnosticoCustos';
 import { lerReais, listarManuais, removerManual, salvarManual } from '../core/custosManuais';
@@ -479,6 +479,18 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
     } catch (err: any) {
       reply.code(400);
       return { mensagem: err?.message || 'Nao foi possivel ler a planilha.' };
+    }
+  });
+
+  // v103: vendas do anuncio por preco pago (30 dias), para conferir a coluna Promocoes 30d
+  app.get('/debug/promocoes-anuncio', async (req) => {
+    const { itemId } = req.query as { itemId?: string };
+    const id = (itemId || '').trim().toUpperCase();
+    try {
+      const vendas = vendasPorPrecoPago(30, id || undefined);
+      return id ? { itemId: id, vendas } : { linhas: vendas.length, comPrecoCheio: vendas.filter((v) => v.precoCheio != null).length, amostra: vendas.slice(0, 30) };
+    } catch (err: any) {
+      return { erro: err?.message || String(err) };
     }
   });
 

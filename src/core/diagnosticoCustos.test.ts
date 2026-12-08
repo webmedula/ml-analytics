@@ -128,11 +128,12 @@ function residual(): number {
   return Math.round((1000 / 1650) * 1000) / 10;
 }
 
-describe('v102: promoções por anúncio', () => {
-  it('desconto e % do preço cheio; sem preço cheio nas vendas = null', async () => {
+describe('v103: promoções por anúncio', () => {
+  it('venda a venda; sem preço cheio na venda usa o de hoje (estimado); sem referência = null', async () => {
     const { resumirPromocao } = await import('./diagnosticoCustos');
-    expect(resumirPromocao({ desconto: 20, unidadesEmPromocao: 4, unidades: 10, unidadesComPrecoCheio: 10 }, 180)).toEqual({ desconto: 20, unidadesEmPromocao: 4, unidades: 10, pctDoCheio: 10 });
-    expect(resumirPromocao({ desconto: 0, unidadesEmPromocao: 0, unidades: 3, unidadesComPrecoCheio: 0 }, 50)).toBeNull();
+    expect(resumirPromocao([{ preco: 180, precoCheio: 200, unidades: 1 }, { preco: 200, precoCheio: 200, unidades: 3 }], null)).toEqual({ desconto: 20, unidadesEmPromocao: 1, unidades: 4, pctDoCheio: 2.5, estimado: false });
+    expect(resumirPromocao([{ preco: 437.46, precoCheio: null, unidades: 2 }], 699.99)).toMatchObject({ desconto: 525.06, unidadesEmPromocao: 2, estimado: true });
+    expect(resumirPromocao([{ preco: 50, precoCheio: null, unidades: 3 }], null)).toBeNull();
     expect(resumirPromocao(undefined, 50)).toBeNull();
   });
 });

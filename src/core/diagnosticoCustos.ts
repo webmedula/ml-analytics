@@ -7,11 +7,18 @@ import { obterMotivos, obterNaoRelacionados, statusVinculos, type StatusVinculos
 import { getMargem, quandoMargemMudar, reaplicarCustosManuais, refreshMargem, type ResultadoMargem } from './margemScan';
 import { buscarDetalhes, type DetalheDoAnuncio } from './anunciosDetalhe';
 import { listarManuais, type CustoManual, type CustosManuais } from './custosManuais';
-import { promocoesPorAnuncio, type PromocaoNoPeriodo } from '../db/banco';
+import { vendasPorPrecoPago, type VendaPorPrecoPago } from '../db/banco';
 
-/** v102: desconto de promocoes por anuncio, do banco; sem banco, sem a coluna. */
-function lerPromocoes(dias: number): Map<string, PromocaoNoPeriodo> | undefined {
-  try { return promocoesPorAnuncio(dias || 30); } catch { return undefined; }
+/** v102/v103: vendas por preco pago de cada anuncio, do banco; sem banco, sem a coluna. */
+function lerPromocoes(dias: number): Map<string, VendaPorPrecoPago[]> | undefined {
+  try {
+    const m = new Map<string, VendaPorPrecoPago[]>();
+    for (const v of vendasPorPrecoPago(dias || 30)) { const l = m.get(v.itemId) ?? []; l.push(v); m.set(v.itemId, l); }
+    return m;
+  } catch (err: any) {
+    logger.warn('[CUSTOS] Promocoes por anuncio indisponiveis:', err?.message || err);
+    return undefined;
+  }
 }
 
 /**
@@ -122,13 +129,29 @@ export interface ResumoPromocao {
   unidades: number;
   /** desconto ÷ (bruto + desconto): quanto do preco cheio ficou na promocao */
   pctDoCheio: number | null;
+  /** v103: true quando parte das vendas nao trouxe o preco cheio e foi usado o preco cheio de hoje do anuncio */
+  estimado: boolean;
 }
 
-/** v102: resume o desconto de promocoes do anuncio. PURA. */
-export function resumirPromocao(p: { desconto: number; unidadesEmPromocao: number; unidades: number; unidadesComPrecoCheio: number } | undefined, bruto: number): ResumoPromocao | null {
-  if (!p || p.unidadesComPrecoCheio <= 0) return null;
-  const cheio = bruto + p.desconto;
-  return { desconto: r2(p.desconto), unidadesEmPromocao: p.unidadesEmPromocao, unidades: p.unidades, pctDoCheio: cheio > 0 ? r1((p.desconto / cheio) * 100) : null };
+/**
+ * v103: desconto de promocoes do anuncio, venda a venda (preco cheio − preco pago, vezes as unidades). Quando o ML
+ * nao mandou o preco cheio da venda, usa o preco cheio de hoje do anuncio (`precoCheioHoje`) e marca estimado.
+ * Sem nenhuma referencia de preco cheio: null. PURA.
+ */
+export function resumirPromocao(vendas: Array<{ preco: number; precoCheio: number | null; unidades: number }> | undefined, precoCheioHoje: number | null): ResumoPromocao | null {
+  if (!vendas?.length) return null;
+  let desconto = 0, emPromo = 0, unidades = 0, cheio = 0, estimado = false, semRef = 0;
+  for (const v of vendas) {
+    unidades += v.unidades;
+    let c = v.precoCheio;
+    if (c == null && precoCheioHoje != null) { c = precoCheioHoje; estimado = true; }
+    if (c == null) { semRef += v.unidades; cheio += v.preco * v.unidades; continue; }
+    const ref = Math.max(c, v.preco);
+    cheio += ref * v.unidades;
+    if (ref - v.preco > 0.009) { desconto += (ref - v.preco) * v.unidades; emPromo += v.unidades; }
+  }
+  if (semRef === unidades) return null;
+  return { desconto: r2(desconto), unidadesEmPromocao: emPromo, unidades, pctDoCheio: cheio > 0 ? r1((desconto / cheio) * 100) : null, estimado };
 }
 
 /** v90: anuncio que vendeu e nao tem produto ligado no Tiny (ou cujo vinculo o sistema ainda nao conhece). */
@@ -250,7 +273,7 @@ export function montarDiagnostico(
   margem: Pick<ResultadoMargem, 'janelaDias' | 'resumo' | 'anuncios'>,
   produtos: ProdutoNormalizado[],
   impostos: ImpostosDoBackup,
-  opcoes: { divergenciaPct: number; topN?: number; agora?: Date; detalhes?: Map<string, DetalheDoAnuncio>; manuais?: CustosManuais; promocoes?: Map<string, PromocaoNoPeriodo> },
+  opcoes: { divergenciaPct: number; topN?: number; agora?: Date; detalhes?: Map<string, DetalheDoAnuncio>; manuais?: CustosManuais; promocoes?: Map<string, VendaPorPrecoPago[]> },
 ): DiagnosticoCustos {
   const lim = opcoes.divergenciaPct;
   const topN = opcoes.topN ?? TOP_N;
@@ -360,7 +383,7 @@ export function montarDiagnostico(
         diferencaImportacaoPct: custoNota != null && custo ? difPct(custo, custoNota) : null,
         ...unit,
         ml,
-        promocao: opcoes.promocoes ? resumirPromocao(opcoes.promocoes.get(a.itemId), bruto) : null,
+        promocao: opcoes.promocoes ? resumirPromocao(opcoes.promocoes.get(a.itemId), ml?.preco ?? null) : null,
       };
     });
 
