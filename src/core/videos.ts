@@ -613,6 +613,10 @@ function pastaVideos(): string {
   return p;
 }
 function caminhoEstado(): string { return path.join(pastaVideos(), 'estado.json'); }
+/** v97: imagens criadas por IA para o video (ver imagensVideos.ts). No pedido do video elas vem como "ia:<id>". */
+export function pastaDasImagensIa(itemId: string): string { return path.join(pastaVideos(), 'imagens', itemId.replace(/[^A-Za-z0-9_-]/g, '')); }
+export function caminhoDaImagemIa(itemId: string, id: string): string { return path.join(pastaDasImagensIa(itemId), `${id.replace(/[^a-z0-9]/g, '')}.png`); }
+const RE_IMAGEM_IA = /^ia:[a-z0-9]{4,16}$/;
 function caminhoRoteiros(): string { return path.join(pastaVideos(), 'roteiros.json'); }
 /** v81: roteiro da IA guardado por anuncio, para nao pedir (e pagar) de novo a cada vez que a aba abre. */
 export function lerRoteiroGuardado<T = unknown>(itemId: string): T | null {
@@ -776,7 +780,7 @@ export function pedirVideo(itemId: string, pedido: { titulo: string; beneficios:
   soltarPresos();
   const anterior = lerEstado()[itemId];
   if (anterior?.situacao === 'gerando') return anterior;
-  const fotos = (pedido.fotos || []).map(String).filter((u) => /^https:\/\//.test(u)).slice(0, 6);
+  const fotos = (pedido.fotos || []).map(String).filter((u) => /^https:\/\//.test(u) || RE_IMAGEM_IA.test(u)).slice(0, 6);
   // falas: [abertura, uma por beneficio digitado (na mesma ordem), final]; cada uma ate 160 caracteres
   const falas = (pedido.falas || []).slice(0, 6).map((f) => cortar(String(f || '').replace(/\s+/g, ' ').trim(), 160));
   const comFala = falas.some(Boolean);
@@ -797,10 +801,12 @@ async function gerarAgora(itemId: string, reg: RegistroDeVideo): Promise<void> {
     const ficha = await lerFicha(itemId);
     const locais: string[] = [];
     // So baixa enderecos que estao no proprio anuncio (o pedido nao escolhe para onde o servidor liga).
-    const escolhidas = (reg.fotos || []).filter((u) => ficha.fotos.includes(u));
+    const ehIa = (u: string) => RE_IMAGEM_IA.test(u) && fs.existsSync(caminhoDaImagemIa(itemId, u.slice(3)));
+    const escolhidas = (reg.fotos || []).filter((u) => ficha.fotos.includes(u) || ehIa(u));
     for (const [i, u] of (escolhidas.length ? escolhidas : ficha.fotos).slice(0, 5).entries()) {
       const destino = path.join(tmp, `f${i}`);
-      if (await baixarFoto(u, destino)) locais.push(destino);
+      if (ehIa(u)) { fs.copyFileSync(caminhoDaImagemIa(itemId, u.slice(3)), destino); locais.push(destino); }
+      else if (await baixarFoto(u, destino)) locais.push(destino);
     }
     if (!locais.length) throw new Error('Nao consegui baixar as fotos do anuncio.');
     const saida = caminhoDoVideo(itemId);

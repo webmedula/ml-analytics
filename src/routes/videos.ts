@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import { FastifyInstance } from 'fastify';
 import path from 'node:path';
-import { TRILHAS, lerRoteiroGuardado, guardarRoteiro, lerAnuncioCompleto, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
+import { caminhoDaImagemIa, TRILHAS, lerRoteiroGuardado, guardarRoteiro, lerAnuncioCompleto, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
 import { vozPadrao, escreverRoteiro, iaConfigurada, listarVozes, provedorDeVoz, sintetizar, duracaoDoAudio } from '../core/vozVideos';
+import { ESTILOS, MAX_IMAGENS_POR_ANUNCIO, apagarImagem, custoPorImagem, gerarImagem, imagemIaConfigurada, listarImagens, modeloDeImagem, EstiloDeImagem } from '../core/imagensVideos';
 import os from 'node:os';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 
@@ -49,6 +50,36 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
       reply.code(400);
       return { mensagem: err?.message || 'Pedido invalido' };
     }
+  });
+
+  // v97: imagens por IA a partir das fotos do anuncio (cena de uso, ambiente, fundo de estudio).
+  const infoImagens = () => ({ ligada: imagemIaConfigurada(), estilos: ESTILOS, custo: custoPorImagem(), maximo: MAX_IMAGENS_POR_ANUNCIO, modelo: modeloDeImagem() });
+  app.get('/api/videos/:itemId/imagens', async (req) => ({ ...infoImagens(), imagens: listarImagens((req.params as { itemId: string }).itemId) }));
+  app.get('/debug/videos/imagens/:itemId', async (req) => ({ ...infoImagens(), imagens: listarImagens((req.params as { itemId: string }).itemId) }));
+  app.post('/api/videos/:itemId/imagens', async (req, reply) => {
+    const { itemId } = req.params as { itemId: string };
+    const b = (req.body || {}) as { foto?: string; estilo?: string; pedido?: string };
+    if (!getMlAuthStatus().authenticated) { reply.code(409); return { mensagem: 'Mercado Livre nao autorizado.' }; }
+    try {
+      const ficha = await lerFicha(itemId);
+      return await gerarImagem(ficha, String(b.foto || ''), String(b.estilo || 'uso') as EstiloDeImagem, String(b.pedido || ''));
+    } catch (err: any) {
+      reply.code(502);
+      return { mensagem: err?.message || 'Nao consegui criar a imagem.' };
+    }
+  });
+  app.get('/api/videos/:itemId/imagens/:id', async (req, reply) => {
+    const { itemId, id } = req.params as { itemId: string; id: string };
+    const arq = caminhoDaImagemIa(itemId, id);
+    if (!listarImagens(itemId).some((x) => x.id === id) || !fs.existsSync(arq)) { reply.code(404); return { mensagem: 'Imagem nao encontrada.' }; }
+    reply.header('Content-Type', 'image/png');
+    reply.header('Cache-Control', 'private, max-age=86400');
+    return reply.send(fs.createReadStream(arq));
+  });
+  app.delete('/api/videos/:itemId/imagens/:id', async (req) => {
+    const { itemId, id } = req.params as { itemId: string; id: string };
+    apagarImagem(itemId, id);
+    return { ok: true };
   });
 
   app.get('/api/videos/:itemId', async (req) => lerEstado()[(req.params as { itemId: string }).itemId] ?? null);
