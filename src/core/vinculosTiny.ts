@@ -96,16 +96,16 @@ function carregar(): ArquivoVinculos {
     if (fs.existsSync(caminho())) {
       const d = JSON.parse(fs.readFileSync(caminho(), 'utf-8'));
       // v91: arquivo de antes da v91 (sem motivos): as tentativas falhas sao refeitas agora, com a leitura de kits.
-      // v93: vinculos aprendidos dos pedidos antes da v93 podiam misturar variacoes diferentes do anuncio; refaz.
-      const antigo = !(Number(d?.versao) >= 93);
+      // v93/v98: vinculos aprendidos dos pedidos em versoes antigas (variacoes misturadas; quantidade ignorada) sao refeitos.
+      const antigo = !(Number(d?.versao) >= 98);
       if (antigo && d?.porItem) for (const [k, v] of Object.entries<any>(d.porItem)) if ((v?.origem ?? 'pedido') === 'pedido') delete d.porItem[k];
-      cache = { porItem: d?.porItem ?? {}, tentativas: d?.motivos && !antigo ? d?.tentativas ?? {} : {}, versao: 93, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios, motivos: d?.motivos ?? {}, custoConferido: d?.custoConferido ?? {} };
+      cache = { porItem: d?.porItem ?? {}, tentativas: d?.motivos && !antigo ? d?.tentativas ?? {} : {}, versao: 98, atualizadoEm: d?.atualizadoEm ?? null, naoRelacionados: d?.naoRelacionados ?? {}, fonteAnuncios: d?.fonteAnuncios, motivos: d?.motivos ?? {}, custoConferido: d?.custoConferido ?? {} };
       return cache;
     }
   } catch {
     // arquivo corrompido: recomeca do zero (os vinculos sao reaprendidos dos pedidos)
   }
-  cache = { porItem: {}, tentativas: {}, atualizadoEm: null, versao: 93 };
+  cache = { porItem: {}, tentativas: {}, atualizadoEm: null, versao: 98 };
   return cache;
 }
 
@@ -355,6 +355,12 @@ export async function atualizarVinculos(
       const produtos = produtosDoPedido(detalhe);
       await pausa(350);
       const unico = produtoUnico(produtos);
+      // v97: um produto so, mas em quantidade diferente das unidades vendidas no ML (ex.: "par" = 2 unidades do
+      // produto no Tiny): o custo e o do produto x quantidade por venda, como um kit de um item.
+      const unMl = unidades.get(`${chave}|${itemId}`) ?? 0;
+      if (unico && unMl > 0 && Math.abs((unico.quantidade ?? 1) / unMl - 1) > 1e-9) {
+        composicao = { produtos: [unico], unidadesMl: unMl }; pedidoTiny = idTiny; break;
+      }
       if (unico) { achou = unico; pedidoTiny = idTiny; break; }
       // v91: varios produtos num pedido com um anuncio so = kit que o Tiny desmonta no pedido
       if (produtos.length > 1 && !composicao) { composicao = { produtos, unidadesMl: unidades.get(`${chave}|${itemId}`) ?? 0 }; pedidoTiny = idTiny; }
@@ -478,7 +484,7 @@ export async function completarPeloHistorico(
       await pausa(300);
       if (!produtos.length) continue;
       const em = new Date().toISOString();
-      if (produtos.length === 1) {
+      if (produtos.length === 1 && Math.abs((produtos[0].quantidade ?? 1) / (p.quantidade || 1) - 1) < 1e-9) {
         const pr = produtos[0];
         let custo: number | null = null;
         if (custoDoSku(pr.sku) == null && pr.id) {
