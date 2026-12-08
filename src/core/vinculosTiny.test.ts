@@ -229,3 +229,13 @@ describe('v96: vendas recentes para o historico', () => {
     expect(m.get('MLB2')).toEqual([{ orderId: '11', quantidade: 1 }]);
   });
 });
+
+describe('v101: carrinho do ML com so este anuncio', () => {
+  it('soma as unidades quando todos os itens sao do anuncio; misturado = null', async () => {
+    const { unidadesSeSoEsteAnuncio } = await import('./vinculosTiny');
+    const it = (id: string, q: number) => ({ item: { id }, quantity: q });
+    expect(unidadesSeSoEsteAnuncio([{ order_items: [it('MLB1', 1)] }, { order_items: [it('MLB1', 2)] }], 'MLB1')).toBe(3);
+    expect(unidadesSeSoEsteAnuncio([{ order_items: [it('MLB1', 1)] }, { order_items: [it('MLB2', 1)] }], 'MLB1')).toBeNull();
+    expect(unidadesSeSoEsteAnuncio([{ order_items: [] }], 'MLB1')).toBeNull();
+  });
+});

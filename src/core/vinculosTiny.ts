@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config';
 import { logger } from '../logger';
-import type { LinhaDePedido } from '../ml/mlClient';
+import { getOrderRaw, getPackRaw, type LinhaDePedido } from '../ml/mlClient';
 import { pedidosSozinhosDoAnuncio } from '../db/banco';
 import {
   acharPedidoTinyPorNumero,
@@ -449,6 +449,40 @@ export function vendasSozinhasRecentes(linhas: Array<Pick<LinhaDePedido, 'itemId
 const ultimaBusca = () => ultimaBuscaPorNumero;
 
 /**
+ * v101: unidades do anuncio num carrinho do ML, se TODOS os itens dos pedidos do carrinho forem desse anuncio
+ * (qualquer variacao). null quando o carrinho tem outro anuncio (o pedido do Tiny teria produtos misturados). PURA.
+ */
+export function unidadesSeSoEsteAnuncio(pedidos: any[], itemId: string): number | null {
+  let q = 0;
+  for (const o of pedidos) {
+    const itens: any[] = Array.isArray(o?.order_items) ? o.order_items : [];
+    if (!itens.length) return null;
+    for (const it of itens) {
+      if (String(it?.item?.id ?? '') !== itemId) return null;
+      q += Number(it?.quantity ?? 0) || 0;
+    }
+  }
+  return q > 0 ? q : null;
+}
+
+/** v101: carrinho (pack_id) de uma venda e quantas unidades do anuncio ele tem. null se nao tem carrinho ou e misturado. */
+async function carrinhoDaVenda(orderId: string, itemId: string): Promise<{ packId: string; quantidade: number } | null> {
+  const o = await getOrderRaw(orderId);
+  const packId = o?.pack_id != null ? String(o.pack_id) : null;
+  if (!packId || packId === orderId) return null;
+  const pack = await getPackRaw(packId).catch(() => null);
+  const ids: string[] = Array.isArray(pack?.orders) ? pack.orders.map((x: any) => String(x?.id ?? x)).filter(Boolean) : [orderId];
+  const pedidos = [o];
+  for (const id of ids) {
+    if (id === orderId) continue;
+    if (pedidos.length >= 4) return null;
+    pedidos.push(await getOrderRaw(id));
+  }
+  const q = unidadesSeSoEsteAnuncio(pedidos, itemId);
+  return q == null ? null : { packId, quantidade: q };
+}
+
+/**
  * v95: anuncios sem venda nos ultimos 30 dias: procura uma venda antiga (banco local, ate 12 meses) em que o anuncio
  * foi o unico item, acha o mesmo pedido no Tiny pelo numero e le o produto que o Tiny colocou nele.
  */
@@ -465,13 +499,13 @@ export async function completarPeloHistorico(
     if (chamadas >= max) break;
     if (d.porItem[itemId] || Object.keys(d.porItem).some((k) => k.startsWith(itemId + '#'))) continue;
     if (d.naoRelacionados?.[itemId]) continue;
-    const chaveT = 'hist3:' + itemId; // v96: chave nova refaz hoje as tentativas da v95
+    const chaveT = 'hist4:' + itemId; // v101: chave nova refaz hoje as tentativas (agora com carrinho e mais vendas)
     const t = d.tentativas[chaveT];
     if (t && Date.now() - Date.parse(t) < (recentes.has(itemId) ? UM_DIA : SETE_DIAS)) continue;
     let pedidos: Array<{ orderId: string; quantidade: number }> = [];
     // v96: primeiro as vendas recentes (pedido E carrinho do ML: o Tiny as vezes guarda o numero do carrinho), depois o banco
     pedidos = [...(recentes.get(itemId) ?? [])];
-    try { pedidos.push(...pedidosSozinhosDoAnuncio(itemId, 3).filter((p) => !pedidos.some((x) => x.orderId === p.orderId))); } catch { /* banco indisponivel: so as recentes */ }
+    try { pedidos.push(...pedidosSozinhosDoAnuncio(itemId, 8).filter((p) => !pedidos.some((x) => x.orderId === p.orderId))); } catch { /* banco indisponivel: so as recentes */ }
     if (!pedidos.length) { d.tentativas[chaveT] = new Date().toISOString(); d.motivos[itemId] = d.motivos[itemId] ?? 'sem venda registrada deste anuncio'; continue; }
     let feito = false;
     const tentou: string[] = [];
@@ -483,8 +517,20 @@ export async function completarPeloHistorico(
       await pausa(300);
       if (!idTiny) {
         const u = ultimaBusca();
-        if (u?.numero === p.orderId) tentou.push(`${p.orderId}: ${u.resultados ? u.resultados + ' pedido(s) no Tiny com outro numero (' + u.numeros.join(', ') + ')' : 'nao existe no Tiny'}`);
-        continue;
+        let motivo = u?.numero === p.orderId ? (u.resultados ? u.resultados + ' pedido(s) no Tiny com outro numero (' + u.numeros.join(', ') + ')' : 'nao existe no Tiny') : 'nao achado';
+        // v101: o Tiny guarda a venda de carrinho pelo numero do carrinho (pack_id), que o banco nao tem: pergunta ao ML.
+        if (!p.orderId.startsWith('pack:') && chamadas < max) {
+          chamadas++;
+          let c: { packId: string; quantidade: number } | null = null;
+          try { c = await carrinhoDaVenda(p.orderId, itemId); } catch { /* sem acesso ao pedido no ML */ }
+          if (c && !pedidos.some((x) => x.orderId === c!.packId)) {
+            try { idTiny = await acharPedidoTinyPorNumero(c.packId); } catch (err: any) { if (err?.status === 429) return novos; }
+            await pausa(300);
+            if (idTiny) p.quantidade = c.quantidade;
+            else motivo += `; carrinho ${c.packId}: nao existe no Tiny`;
+          }
+        }
+        if (!idTiny) { tentou.push(`${p.orderId}: ${motivo}`); continue; }
       }
       chamadas++;
       let produtos: ProdutoDoPedidoTiny[] = [];
