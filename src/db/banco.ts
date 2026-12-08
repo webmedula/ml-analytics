@@ -665,3 +665,20 @@ export function enviosDoAnuncio(itemId: string, n = 5): Array<{ orderId: string;
     .all(itemId, n) as Array<{ o: string; s: string; q: number; f: number | null }>;
   return r.map((x) => ({ orderId: String(x.o), shipmentId: String(x.s), quantidade: Number(x.q) || 1, frete: x.f }));
 }
+
+/** v102: o que cada anuncio deixou de cobrar em promocoes nos ultimos `dias` (preco cheio − preco pago, vezes as unidades). */
+export interface PromocaoNoPeriodo { desconto: number; unidadesEmPromocao: number; unidades: number; unidadesComPrecoCheio: number }
+export function promocoesPorAnuncio(dias = 30): Map<string, PromocaoNoPeriodo> {
+  const desde = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10);
+  const r = abrirBanco().prepare(`
+    SELECT item_id AS i,
+      COALESCE(SUM(CASE WHEN preco_cheio > preco_unitario + 0.009 THEN (preco_cheio - preco_unitario) * COALESCE(quantidade,1) ELSE 0 END),0) AS d,
+      COALESCE(SUM(CASE WHEN preco_cheio > preco_unitario + 0.009 THEN COALESCE(quantidade,1) ELSE 0 END),0) AS up,
+      COALESCE(SUM(COALESCE(quantidade,1)),0) AS u,
+      COALESCE(SUM(CASE WHEN preco_cheio IS NOT NULL THEN COALESCE(quantidade,1) ELSE 0 END),0) AS uc
+    FROM vendas WHERE data >= ? AND COALESCE(status,'') <> 'cancelled' AND preco_unitario > 0
+    GROUP BY item_id`).all(desde) as Array<{ i: string; d: number; up: number; u: number; uc: number }>;
+  const out = new Map<string, PromocaoNoPeriodo>();
+  for (const x of r) out.set(String(x.i), { desconto: Math.round(Number(x.d) * 100) / 100, unidadesEmPromocao: Number(x.up), unidades: Number(x.u), unidadesComPrecoCheio: Number(x.uc) });
+  return out;
+}
