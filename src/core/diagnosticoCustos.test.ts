@@ -127,3 +127,12 @@ describe('margem por venda (v55)', () => {
 function residual(): number {
   return Math.round((1000 / 1650) * 1000) / 10;
 }
+
+describe('v102: promoções por anúncio', () => {
+  it('desconto e % do preço cheio; sem preço cheio nas vendas = null', async () => {
+    const { resumirPromocao } = await import('./diagnosticoCustos');
+    expect(resumirPromocao({ desconto: 20, unidadesEmPromocao: 4, unidades: 10, unidadesComPrecoCheio: 10 }, 180)).toEqual({ desconto: 20, unidadesEmPromocao: 4, unidades: 10, pctDoCheio: 10 });
+    expect(resumirPromocao({ desconto: 0, unidadesEmPromocao: 0, unidades: 3, unidadesComPrecoCheio: 0 }, 50)).toBeNull();
+    expect(resumirPromocao(undefined, 50)).toBeNull();
+  });
+});

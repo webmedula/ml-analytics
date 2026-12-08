@@ -1352,6 +1352,12 @@ async function importarPlanilhaVinculos() {
     if (r.diagnostico) { custos = r.diagnostico; renderCustos(); } else await carregarCustos(false);
   } catch (e) { msg.textContent = e.message; }
 }
+// v102: quanto o anúncio deixou de cobrar em promoções (já dentro do bruto/líquido)
+function celPromocao(p) {
+  if (!p) return '<td class="num muted">—</td>';
+  if (!p.desconto) return '<td class="num muted" style="font-size:12px">sem promoção</td>';
+  return '<td class="num"><b style="color:var(--red)">−' + fmtMoney(p.desconto) + '</b><br><span class="muted" style="font-size:11px">' + p.unidadesEmPromocao + ' de ' + p.unidades + ' un. · ' + fmtPct(p.pctDoCheio) + ' do preço cheio</span></td>';
+}
 function renderCustos() {
   const d = custos, el = document.getElementById('custosBody');
   if (!d) return;
@@ -1403,10 +1409,10 @@ function renderCustos() {
   h += '<input id="cstBusca" placeholder="MLB8111411760, SKU ou título" style="min-width:320px" value="' + esc(custosBusca) + '" onkeydown="if(event.key===\'Enter\')buscarCustoAnuncio()"> <button class="secondary" onclick="buscarCustoAnuncio()">Procurar</button><div id="cstBuscaRes"></div>';
   // v54: uma linha por anúncio (o SKU aparece junto), com os dados da Gestão de anúncios do ML e o custo editável
   const semImposto = !im.disponivel || im.percentualGeral == null;
-  h += sec('Os ' + d.top.length + ' anúncios que mais faturam', 'Uma linha por anúncio. "Você recebe" é o que o ML deposita por venda hoje (preço − tarifa − frete), como na Gestão de anúncios. Margem / venda = quanto sobra em cada venda hoje: você recebe − custo' + (semImposto ? ' (ainda sem o imposto, que está indisponível)' : ' − imposto') + '; embaixo, o total dos 30 dias. Margem % = margem ÷ preço de venda. * = média dos 30 dias, quando falta o dado de hoje do ML. Clique no custo para digitar um custo que vale no lugar do Tiny. "—" quer dizer que falta dado, não que é zero.');
+  h += sec('Os ' + d.top.length + ' anúncios que mais faturam', 'Uma linha por anúncio. "Você recebe" é o que o ML deposita por venda hoje (preço − tarifa − frete), como na Gestão de anúncios. Margem / venda = quanto sobra em cada venda hoje: você recebe − custo' + (semImposto ? ' (ainda sem o imposto, que está indisponível)' : ' − imposto') + '; embaixo, o total dos 30 dias. Margem % = margem ÷ preço de venda. Promoções 30d = quanto você deixou de cobrar em promoções (preço cheio − preço pago); já está dentro do bruto e do líquido, não é descontado de novo. * = média dos 30 dias, quando falta o dado de hoje do ML. Clique no custo para digitar um custo que vale no lugar do Tiny. "—" quer dizer que falta dado, não que é zero.');
   h += '<label class="muted" style="display:inline-block;margin:6px 0"><input type="checkbox" id="cstSoSemCusto"' + (custosSoSemCusto ? ' checked' : '') + ' onchange="custosSoSemCusto=this.checked;renderCustos()"> só os sem custo</label>';
   const linhasTop = d.top.filter(t => !custosSoSemCusto || t.custoUnitario == null);
-  h += tabela('<th>Anúncio</th><th class="num">Un. 30d</th><th class="num">Bruto</th><th class="num">Líquido</th><th class="num">Preço</th><th class="num">Você recebe</th><th class="num">Custo un.</th><th class="num">Margem / venda</th><th class="num">Margem %</th><th class="num">7 dias</th><th class="num">Estoque</th><th class="num">Qualidade</th>',
+  h += tabela('<th>Anúncio</th><th class="num">Un. 30d</th><th class="num">Bruto</th><th class="num">Líquido</th><th class="num" title="Quanto você deixou de cobrar em promoções nos 30 dias: preço cheio − preço pago, vezes as unidades. Já está dentro do bruto e do líquido.">Promoções 30d</th><th class="num">Preço</th><th class="num">Você recebe</th><th class="num">Custo un.</th><th class="num">Margem / venda</th><th class="num">Margem %</th><th class="num">7 dias</th><th class="num">Estoque</th><th class="num">Qualidade</th>',
     linhasTop.map(t => {
       const m = t.ml || {};
       const titulo = m.permalink ? '<a href="' + esc(m.permalink) + '" target="_blank" rel="noopener">' + esc(t.titulo) + '</a>' : esc(t.titulo);
@@ -1423,12 +1429,12 @@ function renderCustos() {
       const recebe = m.voceRecebe == null ? '—' : '<b>' + fmtMoney(m.voceRecebe) + '</b><br><span class="muted" style="font-size:11px">tarifa ' + fmtMoney(m.tarifa) + (m.freteGratis === false ? (m.frete ? ' · envio do comprador, você paga ' + fmtMoney(m.frete) : (m.freteMedido === false ? ' · envio do comprador (sem venda para medir o frete)' : ' · envio do comprador, sem frete')) : ' · frete ' + fmtMoney(m.frete)) + '</span>';
       const sete = m.visitas7 == null && m.vendas7 == null ? '—' : (m.visitas7 ?? '—') + ' vis.<br>' + (m.vendas7 ?? '—') + ' vend. · ' + fmtPct(m.conversao7);
       return '<tr><td class="title-cell" title="' + esc(t.titulo) + '"><b>' + esc(t.sku || 'sem SKU') + '</b> ' + titulo + '<br><span class="muted" style="font-size:11px">' + esc(sub) + '</span></td>' +
-        '<td class="num">' + t.unidades + '</td><td class="num">' + fmtMoney(t.bruto) + '</td><td class="num">' + fmtMoney(t.liquido) + '</td>' +
+        '<td class="num">' + t.unidades + '</td><td class="num">' + fmtMoney(t.bruto) + '</td><td class="num">' + fmtMoney(t.liquido) + '</td>' + celPromocao(t.promocao) +
         '<td class="num">' + preco + '</td><td class="num">' + recebe + '</td>' +
         '<td class="num"><a href="#" title="Digitar o custo" onclick="abrirCustoManual(\'' + esc(t.itemId) + '\'); return false">' + custo + ' ✏️</a></td>' +
         '<td class="num"' + corM + '>' + margemCel + '</td><td class="num"' + corM + '>' + fmtPct(t.margemUnitariaPct) + '</td>' +
         '<td class="num" style="font-size:12px">' + sete + '</td><td class="num">' + (m.estoque ?? '—') + '</td><td class="num">' + (m.qualidade == null ? '—' : m.qualidade) + '</td></tr>' +
-        '<tr id="cm-' + esc(t.itemId) + '" style="display:none"><td colspan="12">' + formCustoManual(t) + '</td></tr>';
+        '<tr id="cm-' + esc(t.itemId) + '" style="display:none"><td colspan="13">' + formCustoManual(t) + '</td></tr>';
     }), custosSoSemCusto ? 'Todos os anúncios da lista têm custo.' : 'Nenhuma venda na janela.');
 
   if (d.manuais && d.manuais.length) {

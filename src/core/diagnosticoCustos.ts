@@ -7,6 +7,12 @@ import { obterMotivos, obterNaoRelacionados, statusVinculos, type StatusVinculos
 import { getMargem, quandoMargemMudar, reaplicarCustosManuais, refreshMargem, type ResultadoMargem } from './margemScan';
 import { buscarDetalhes, type DetalheDoAnuncio } from './anunciosDetalhe';
 import { listarManuais, type CustoManual, type CustosManuais } from './custosManuais';
+import { promocoesPorAnuncio, type PromocaoNoPeriodo } from '../db/banco';
+
+/** v102: desconto de promocoes por anuncio, do banco; sem banco, sem a coluna. */
+function lerPromocoes(dias: number): Map<string, PromocaoNoPeriodo> | undefined {
+  try { return promocoesPorAnuncio(dias || 30); } catch { return undefined; }
+}
 
 /**
  * DIAGNOSTICO DE CUSTOS (v50) — etapa 1 da analise de custos da MCS.
@@ -103,6 +109,26 @@ export interface LinhaTop {
   margemUnitariaComImposto: boolean;
   /** dados da linha do anuncio na Gestao de anuncios do ML ("Voce recebe" etc.); null se nao lidos */
   ml: DetalheDoAnuncio | null;
+  /**
+   * v102: quanto o anuncio deixou de cobrar em promocoes na janela (preco cheio − preco pago, vezes as unidades).
+   * Ja esta dentro do bruto/liquido (nao e descontado de novo). null = sem dado do preco cheio nas vendas.
+   */
+  promocao?: ResumoPromocao | null;
+}
+
+export interface ResumoPromocao {
+  desconto: number;
+  unidadesEmPromocao: number;
+  unidades: number;
+  /** desconto ÷ (bruto + desconto): quanto do preco cheio ficou na promocao */
+  pctDoCheio: number | null;
+}
+
+/** v102: resume o desconto de promocoes do anuncio. PURA. */
+export function resumirPromocao(p: { desconto: number; unidadesEmPromocao: number; unidades: number; unidadesComPrecoCheio: number } | undefined, bruto: number): ResumoPromocao | null {
+  if (!p || p.unidadesComPrecoCheio <= 0) return null;
+  const cheio = bruto + p.desconto;
+  return { desconto: r2(p.desconto), unidadesEmPromocao: p.unidadesEmPromocao, unidades: p.unidades, pctDoCheio: cheio > 0 ? r1((p.desconto / cheio) * 100) : null };
 }
 
 /** v90: anuncio que vendeu e nao tem produto ligado no Tiny (ou cujo vinculo o sistema ainda nao conhece). */
@@ -224,7 +250,7 @@ export function montarDiagnostico(
   margem: Pick<ResultadoMargem, 'janelaDias' | 'resumo' | 'anuncios'>,
   produtos: ProdutoNormalizado[],
   impostos: ImpostosDoBackup,
-  opcoes: { divergenciaPct: number; topN?: number; agora?: Date; detalhes?: Map<string, DetalheDoAnuncio>; manuais?: CustosManuais },
+  opcoes: { divergenciaPct: number; topN?: number; agora?: Date; detalhes?: Map<string, DetalheDoAnuncio>; manuais?: CustosManuais; promocoes?: Map<string, PromocaoNoPeriodo> },
 ): DiagnosticoCustos {
   const lim = opcoes.divergenciaPct;
   const topN = opcoes.topN ?? TOP_N;
@@ -334,6 +360,7 @@ export function montarDiagnostico(
         diferencaImportacaoPct: custoNota != null && custo ? difPct(custo, custoNota) : null,
         ...unit,
         ml,
+        promocao: opcoes.promocoes ? resumirPromocao(opcoes.promocoes.get(a.itemId), bruto) : null,
       };
     });
 
@@ -482,7 +509,7 @@ function comVinculos(d: DiagnosticoCustos): DiagnosticoCustos {
 }
 
 function montar(impostos: ImpostosDoBackup): DiagnosticoCustos {
-  return comVinculos(montarDiagnostico(entradas!.margem, entradas!.produtos, impostos, { divergenciaPct: config.custoDivergenciaPct, detalhes: entradas!.detalhes, manuais: listarManuais() }));
+  return comVinculos(montarDiagnostico(entradas!.margem, entradas!.produtos, impostos, { divergenciaPct: config.custoDivergenciaPct, detalhes: entradas!.detalhes, manuais: listarManuais(), promocoes: lerPromocoes(entradas!.margem.janelaDias) }));
 }
 
 /** Refaz o diagnostico: margem (cache de ate 6 h, senao varre), catalogo do Tiny, impostos do backup e os dados dos anuncios no ML. */
