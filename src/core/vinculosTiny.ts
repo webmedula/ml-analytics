@@ -330,7 +330,8 @@ export async function atualizarVinculos(
   for (const p of pedidos) for (const n of p.numerosNoCanal) if (!porNumero.has(n)) porNumero.set(n, p.id);
 
   let interrompido = false;
-  const max = opcoes.maxPedidos ?? 400;
+  // v96: sem teto baixo: anuncios de pouca venda ficavam no fim da fila e nunca eram lidos (o 429 do Tiny ja para a rodada)
+  const max = opcoes.maxPedidos ?? 2000;
   for (const itemId of fila) {
     if (chamadas >= max || interrompido) break;
     let achou: ProdutoDoPedidoTiny | null = null;
@@ -414,6 +415,30 @@ export async function atualizarVinculos(
   return r;
 }
 
+/** v96: numeros (pedido e carrinho) das vendas recentes em que so este anuncio (qualquer variacao) foi vendido. PURA. */
+export function vendasSozinhasRecentes(linhas: Array<Pick<LinhaDePedido, 'itemId' | 'orderId' | 'packId' | 'quantidade' | 'dataCriacao'>>, max = 4): Map<string, Array<{ orderId: string; quantidade: number }>> {
+  const itens = new Map<string, Set<string>>();
+  const qtd = new Map<string, number>();
+  const data = new Map<string, number>();
+  for (const l of linhas) {
+    for (const k of [l.orderId, l.packId]) {
+      if (!k) continue;
+      const s = itens.get(k) ?? new Set<string>(); s.add(l.itemId); itens.set(k, s);
+      qtd.set(k, (qtd.get(k) ?? 0) + (Number(l.quantidade ?? 0) || 0));
+      data.set(k, Math.max(data.get(k) ?? 0, Date.parse(l.dataCriacao ?? '') || 0));
+    }
+  }
+  const out = new Map<string, Array<{ orderId: string; quantidade: number }>>();
+  for (const [k, s] of [...itens.entries()].sort((a, b) => (data.get(b[0]) ?? 0) - (data.get(a[0]) ?? 0))) {
+    if (s.size !== 1) continue;
+    const id = [...s][0];
+    const l = out.get(id) ?? [];
+    if (l.length < max) l.push({ orderId: k, quantidade: qtd.get(k) || 1 });
+    out.set(id, l);
+  }
+  return out;
+}
+
 /**
  * v95: anuncios sem venda nos ultimos 30 dias: procura uma venda antiga (banco local, ate 12 meses) em que o anuncio
  * foi o unico item, acha o mesmo pedido no Tiny pelo numero e le o produto que o Tiny colocou nele.
@@ -421,7 +446,8 @@ export async function atualizarVinculos(
 export async function completarPeloHistorico(
   itemIds: string[],
   custoDoSku: (sku: string | null) => number | null,
-  max = 120,
+  max = 400,
+  recentes: Map<string, Array<{ orderId: string; quantidade: number }>> = new Map(),
 ): Promise<number> {
   const d = carregar();
   d.motivos = d.motivos ?? {};
@@ -430,11 +456,13 @@ export async function completarPeloHistorico(
     if (chamadas >= max) break;
     if (d.porItem[itemId] || Object.keys(d.porItem).some((k) => k.startsWith(itemId + '#'))) continue;
     if (d.naoRelacionados?.[itemId]) continue;
-    const chaveT = 'hist:' + itemId;
+    const chaveT = 'hist2:' + itemId; // v96: chave nova refaz hoje as tentativas da v95
     const t = d.tentativas[chaveT];
-    if (t && Date.now() - Date.parse(t) < SETE_DIAS) continue;
+    if (t && Date.now() - Date.parse(t) < (recentes.has(itemId) ? UM_DIA : SETE_DIAS)) continue;
     let pedidos: Array<{ orderId: string; quantidade: number }> = [];
-    try { pedidos = pedidosSozinhosDoAnuncio(itemId, 3); } catch { return novos; /* banco indisponivel */ }
+    // v96: primeiro as vendas recentes (pedido E carrinho do ML: o Tiny as vezes guarda o numero do carrinho), depois o banco
+    pedidos = [...(recentes.get(itemId) ?? [])];
+    try { pedidos.push(...pedidosSozinhosDoAnuncio(itemId, 3).filter((p) => !pedidos.some((x) => x.orderId === p.orderId))); } catch { /* banco indisponivel: so as recentes */ }
     if (!pedidos.length) { d.tentativas[chaveT] = new Date().toISOString(); d.motivos[itemId] = d.motivos[itemId] ?? 'sem venda registrada deste anuncio'; continue; }
     let feito = false;
     for (const p of pedidos) {
@@ -532,7 +560,7 @@ export function agendarVinculos(
       const k = await completarCustos(opcoes.custoDoSku ?? (() => null));
       const r = await atualizarVinculos(linhas, itemIds, { skuConhecido: opcoes.skuConhecido, custoDoSku: opcoes.custoDoSku });
       // v95: quem nao vendeu nos 30 dias: procura em vendas antigas
-      const h = opcoes.todos?.length ? await completarPeloHistorico(opcoes.todos, opcoes.custoDoSku ?? (() => null)) : 0;
+      const h = opcoes.todos?.length ? await completarPeloHistorico(opcoes.todos, opcoes.custoDoSku ?? (() => null), 400, vendasSozinhasRecentes(linhas)) : 0;
       mudou = a.mudou || k > 0 || h > 0 || r.novos + r.conferidos > 0;
       ultimoErro = null;
     } catch (err: any) {
