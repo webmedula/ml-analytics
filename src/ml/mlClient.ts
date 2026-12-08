@@ -1006,3 +1006,13 @@ export async function mlGet<T = any>(path: string): Promise<T> {
 export async function getShipmentCostsRaw(shipmentId: string): Promise<any> {
   return mlRequest<any>(`/shipments/${encodeURIComponent(shipmentId)}/costs`).catch((e: any) => ({ erro: e?.message || String(e), status: e?.status ?? null }));
 }
+
+/** v101: pedido do ML (para descobrir o carrinho/pack_id de uma venda antiga do banco). */
+export async function getOrderRaw(orderId: string): Promise<any> {
+  return mlRequest<any>(`/orders/${encodeURIComponent(orderId)}`);
+}
+
+/** v101: carrinho do ML (/packs/{id}): quais pedidos estao nele. */
+export async function getPackRaw(packId: string): Promise<any> {
+  return mlRequest<any>(`/packs/${encodeURIComponent(packId)}`);
+}
