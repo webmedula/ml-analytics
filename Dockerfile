@@ -40,6 +40,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends bzip2 && rm -rf
       && rm /tmp/v.tar.bz2 || exit 1; \
     done \
  && echo "Teste de voz." | /opt/piper/venv/bin/python -m piper -m /opt/piper/vozes/pt_BR-faber-medium.onnx -f /tmp/t.wav && rm /tmp/t.wav
+# v97: recorte do produto no proprio servidor (sem servico pago), para as imagens de estudio dos videos.
+# Modelo aberto IS-Net (Apache 2.0, ~179 MB), rodando no Python do Kokoro (ja tem onnxruntime e numpy).
+RUN /opt/kokoro/venv/bin/pip install --no-cache-dir pillow==13.0.0 \
+ && mkdir -p /opt/recorte \
+ && curl -fL --retry 3 -o /opt/recorte/isnet.onnx https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx \
+ && /opt/kokoro/venv/bin/python -c "import onnxruntime as o, PIL; o.InferenceSession('/opt/recorte/isnet.onnx', providers=['CPUExecutionProvider'])"
 COPY package.json package-lock.json* ./
 RUN npm install --omit=dev
 COPY --from=build /app/dist ./dist

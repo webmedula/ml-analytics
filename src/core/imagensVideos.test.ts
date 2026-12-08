@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { config } from '../config';
-import { apagarImagem, gerarImagem, imagemIaConfigurada, lerImagemDaResposta, listarImagens, montarPedidoDeImagem } from './imagensVideos';
+import { estilosDisponiveis, apagarImagem, gerarImagem, imagemIaConfigurada, lerImagemDaResposta, listarImagens, montarPedidoDeImagem } from './imagensVideos';
 import { caminhoDaImagemIa, FichaDoVideo } from './videos';
 
 describe('v97: imagens por IA para os videos', () => {
@@ -67,6 +67,28 @@ describe('v97: imagens por IA para os videos', () => {
       expect(listarImagens('MLB1').map((x) => x.id)).toEqual([nova.id]);
       apagarImagem('MLB1', nova.id);
       expect(listarImagens('MLB1')).toEqual([]);
+    });
+    it('sem custo: recorta no proprio servidor, sem chamar o Google', async () => {
+      const falso = path.join(config.dataDir, 'python-falso.sh');
+      // argumentos: <script> <foto> <estilo> <saida>; estilo "laranja" simula foto que nao da para recortar
+      fs.writeFileSync(falso, '#!/bin/sh\nif [ "$3" = "laranja" ]; then exit 3; fi\nhead -c 4000 /dev/zero > "$4"\n', { mode: 0o755 });
+      const modelo = path.join(config.dataDir, 'modelo.onnx'); fs.writeFileSync(modelo, 'x');
+      process.env.RECORTE_PYTHON = falso; process.env.RECORTE_MODELO = modelo;
+      try {
+        expect(estilosDisponiveis().filter((e) => !e.pago).map((e) => e.id)).toEqual(['escuro', 'claro', 'laranja']);
+        pedido = null;
+        const f = ficha(porta);
+        const nova = await gerarImagem(f, f.fotos[0], 'escuro');
+        expect(pedido).toBeNull();
+        expect(fs.statSync(caminhoDaImagemIa('MLB1', nova.id)).size).toBe(4000);
+        expect(fs.readdirSync(path.dirname(caminhoDaImagemIa('MLB1', nova.id))).filter((n) => n.startsWith('origem-'))).toEqual([]);
+        await expect(gerarImagem(f, f.fotos[0], 'laranja')).rejects.toThrow(/foto mais limpa/);
+        apagarImagem('MLB1', nova.id);
+      } finally { delete process.env.RECORTE_PYTHON; delete process.env.RECORTE_MODELO; }
+    });
+    it('sem chave e sem recorte, nenhum estilo aparece', () => {
+      const k = process.env.GEMINI_API_KEY; delete process.env.GEMINI_API_KEY;
+      try { expect(estilosDisponiveis()).toEqual([]); } finally { process.env.GEMINI_API_KEY = k; }
     });
     it('recusa foto que nao e do anuncio e mostra o motivo do Google', async () => {
       const f = ficha(porta);

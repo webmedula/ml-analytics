@@ -2239,17 +2239,25 @@ function vidAlternarFoto(itemId, i) {
   if (n >= 0) { if (l.length > 1) l.splice(n, 1); } else if (l.length < 5) l.push(u);
   vidRedesenharFaixa(itemId);
 }
-/** v97: bloco "criar imagem com IA" (produto em uso, num ambiente ou com fundo limpo). */
+/** v97: bloco "melhorar foto": recorta o produto e põe num fundo de estúdio, feito no próprio servidor, sem custo. */
 function vidBlocoIa(itemId) {
   const c = vidIa[itemId]; const f = vidFicha[itemId] || {};
   if (!c) return '';
-  if (!c.ligada) return '<div class="muted">✨ Imagens por IA (produto em uso, fundo limpo): ainda falta ligar a chave do Google neste servidor.</div>';
-  return '<div class="row"><label class="muted">✨ Criar imagem com IA a partir da <select class="mini" id="vidIaFoto">' + (f.fotos || []).map((u, i) => '<option value="' + i + '">foto ' + (i + 1) + '</option>').join('') + '</select></label>' +
-    '<select class="mini" id="vidIaEstilo">' + (c.estilos || []).map(e => '<option value="' + esc(e.id) + '">' + esc(e.nome) + '</option>').join('') + '</select>' +
-    '<input class="txt" id="vidIaPedido" maxlength="200" style="max-width:280px" placeholder="Pedido extra (opcional), ex.: num caminhão à noite">' +
+  if (!c.ligada) return '<div class="muted">✨ Melhorar foto (recorte do produto com fundo de estúdio): ainda não está disponível neste servidor.</div>';
+  const temPago = (c.estilos || []).some(e => e.pago);
+  return '<div class="row"><label class="muted">✨ Melhorar a <select class="mini" id="vidIaFoto">' + (f.fotos || []).map((u, i) => '<option value="' + i + '">foto ' + (i + 1) + '</option>').join('') + '</select></label>' +
+    '<select class="mini" id="vidIaEstilo" onchange="vidIaTrocouEstilo()">' + (c.estilos || []).map(e => '<option value="' + esc(e.id) + '" data-pago="' + (e.pago ? 1 : 0) + '">' + esc(e.nome) + '</option>').join('') + '</select>' +
+    (temPago ? '<input class="txt" id="vidIaPedido" maxlength="200" style="max-width:280px;display:none" placeholder="Pedido extra (opcional), ex.: num caminhão à noite">' : '') +
     '<button class="secondary" id="vidIaImgBtn" onclick="criarImagemIa(\'' + itemId + '\')">Criar imagem</button></div>' +
-    '<div class="muted">Cada imagem custa cerca de ' + fmtMoney(c.custo) + ' no Google e leva uns 20 segundos. Ela aparece na faixa acima com a etiqueta IA; clique nela para pôr no vídeo. Confira se o produto ficou igual ao real antes de usar.</div>' +
+    '<div class="muted" id="vidIaNota" data-custo="' + esc(fmtMoney(c.custo)) + '">' + VID_NOTA_GRATIS + '</div>' +
     '<div class="vid-aviso" id="vidIaAviso"></div>';
+}
+const VID_NOTA_GRATIS = 'Sem custo: o servidor recorta o produto da foto e põe num fundo de estúdio com sombra, em poucos segundos. Funciona melhor em foto limpa, só com o produto; em arte com texto o recorte sai ruim. A imagem aparece na faixa acima com a etiqueta IA; clique nela para pôr no vídeo.';
+function vidIaTrocouEstilo() {
+  const sel = document.getElementById('vidIaEstilo'); const nota = document.getElementById('vidIaNota'); const ped = document.getElementById('vidIaPedido');
+  const pago = sel && sel.selectedOptions[0] && sel.selectedOptions[0].dataset.pago === '1';
+  if (ped) ped.style.display = pago ? '' : 'none';
+  if (nota) nota.textContent = pago ? 'Este estilo usa a IA do Google e custa cerca de ' + nota.dataset.custo + ' por imagem. Confira se o produto ficou igual ao real antes de usar.' : VID_NOTA_GRATIS;
 }
 async function carregarImagensIa(itemId) {
   try { vidIa[itemId] = await api('/api/videos/' + encodeURIComponent(itemId) + '/imagens'); } catch (e) { vidIa[itemId] = { ligada: false, imagens: [] }; }
@@ -2268,7 +2276,7 @@ async function criarImagemIa(itemId) {
   if (!f || !btn) return;
   btn.disabled = true; btn.textContent = 'Criando…'; if (av) av.textContent = '';
   try {
-    const nova = await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/imagens', { foto: f.fotos[Number(document.getElementById('vidIaFoto').value) || 0], estilo: document.getElementById('vidIaEstilo').value, pedido: document.getElementById('vidIaPedido').value });
+    const nova = await apiPost('/api/videos/' + encodeURIComponent(itemId) + '/imagens', { foto: f.fotos[Number(document.getElementById('vidIaFoto').value) || 0], estilo: document.getElementById('vidIaEstilo').value, pedido: (document.getElementById('vidIaPedido') || {}).value || '' });
     (vidIa[itemId].imagens = vidIa[itemId].imagens || []).push(nova);
     await baixarImagemIa(itemId, nova.id);
     vidRedesenharFaixa(itemId);

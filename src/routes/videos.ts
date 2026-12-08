@@ -3,7 +3,7 @@ import { FastifyInstance } from 'fastify';
 import path from 'node:path';
 import { caminhoDaImagemIa, TRILHAS, lerRoteiroGuardado, guardarRoteiro, lerAnuncioCompleto, caminhoDoVideo, lerEstado, lerFicha, listarParaVideos, marcarSituacao, pedirVideo } from '../core/videos';
 import { vozPadrao, escreverRoteiro, iaConfigurada, listarVozes, provedorDeVoz, sintetizar, duracaoDoAudio } from '../core/vozVideos';
-import { ESTILOS, MAX_IMAGENS_POR_ANUNCIO, apagarImagem, custoPorImagem, gerarImagem, imagemIaConfigurada, listarImagens, modeloDeImagem, EstiloDeImagem } from '../core/imagensVideos';
+import { estilosDisponiveis, MAX_IMAGENS_POR_ANUNCIO, apagarImagem, custoPorImagem, gerarImagem, imagemIaConfigurada, listarImagens, modeloDeImagem, EstiloDeImagem } from '../core/imagensVideos';
 import os from 'node:os';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 
@@ -53,7 +53,7 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
   });
 
   // v97: imagens por IA a partir das fotos do anuncio (cena de uso, ambiente, fundo de estudio).
-  const infoImagens = () => ({ ligada: imagemIaConfigurada(), estilos: ESTILOS, custo: custoPorImagem(), maximo: MAX_IMAGENS_POR_ANUNCIO, modelo: modeloDeImagem() });
+  const infoImagens = () => { const estilos = estilosDisponiveis(); return { ligada: estilos.length > 0, estilos, custo: custoPorImagem(), maximo: MAX_IMAGENS_POR_ANUNCIO, pagoLigado: imagemIaConfigurada(), modelo: modeloDeImagem() }; };
   app.get('/api/videos/:itemId/imagens', async (req) => ({ ...infoImagens(), imagens: listarImagens((req.params as { itemId: string }).itemId) }));
   app.get('/debug/videos/imagens/:itemId', async (req) => ({ ...infoImagens(), imagens: listarImagens((req.params as { itemId: string }).itemId) }));
   app.post('/api/videos/:itemId/imagens', async (req, reply) => {
@@ -62,7 +62,7 @@ export async function videosRoutes(app: FastifyInstance): Promise<void> {
     if (!getMlAuthStatus().authenticated) { reply.code(409); return { mensagem: 'Mercado Livre nao autorizado.' }; }
     try {
       const ficha = await lerFicha(itemId);
-      return await gerarImagem(ficha, String(b.foto || ''), String(b.estilo || 'uso') as EstiloDeImagem, String(b.pedido || ''));
+      return await gerarImagem(ficha, String(b.foto || ''), String(b.estilo || 'escuro') as EstiloDeImagem, String(b.pedido || ''));
     } catch (err: any) {
       reply.code(502);
       return { mensagem: err?.message || 'Nao consegui criar a imagem.' };
