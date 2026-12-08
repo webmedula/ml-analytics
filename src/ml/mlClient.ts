@@ -1001,3 +1001,8 @@ export async function joinPromotion(itemId: string, corpo: Record<string, unknow
 export async function mlGet<T = any>(path: string): Promise<T> {
   return mlRequest<T>(path);
 }
+
+/** v100, DIAGNOSTICO: resposta crua de /shipments/{id}/costs. */
+export async function getShipmentCostsRaw(shipmentId: string): Promise<any> {
+  return mlRequest<any>(`/shipments/${encodeURIComponent(shipmentId)}/costs`).catch((e: any) => ({ erro: e?.message || String(e), status: e?.status ?? null }));
+}

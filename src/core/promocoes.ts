@@ -8,6 +8,7 @@ import { getConversion } from './conversion';
 import { getCatalogCompetition } from './catalogCompetition';
 import { bancoDisponivel, gravarFotosDePromocoes } from '../db/banco';
 import { montarFotos } from './promocoesAcompanhamento';
+import { freteNoEnvioDoComprador } from './freteVendedor';
 
 /**
  * PROPOSTAS DE PROMOCAO DO MERCADO LIVRE (v35).
@@ -533,9 +534,9 @@ async function doScan(): Promise<PromocoesResult> {
       vistas[chave] = anteriores[chave] ?? agora;
       const tarifaProposta = await tarifa(item, promo.precoProposto);
       const freteProposto = await freteGratis(item, promo.precoProposto);
-      // Envio por conta do comprador: o vendedor nao paga frete (MLB4466707117, 2026-11-05: a tela do
-      // ML nao desconta frete nenhum). A media de 30 dias so vale para quem oferece frete gratis.
-      const media = item.shipping?.free_shipping === false ? 0 : fretePorItem.get(item.id) ?? null;
+      // Envio por conta do comprador: o ML pode nao cobrar nada (MLB4466707117) ou cobrar uma parte
+      // (MLB5483206325, "A pagar R$ 6,85"). v100: usa o que ele cobrou de fato nas vendas (0 sem venda).
+      const media = item.shipping?.free_shipping === false ? freteNoEnvioDoComprador(item.id).valor : fretePorItem.get(item.id) ?? null;
       itens.push(
         montarLinha(
           item,

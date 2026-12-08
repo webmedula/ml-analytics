@@ -1,6 +1,7 @@
 import { logger } from '../logger';
 import { getFreteGratis, getItemsAttributes, getSaleFee, getSalePriceRaw, getVisitsWindows, parsePrecoDeVenda, type MlItemAttributes } from '../ml/mlClient';
 import { getConversion } from './conversion';
+import { freteNoEnvioDoComprador, type FreteDoComprador } from './freteVendedor';
 
 /**
  * DADOS DO ANUNCIO COMO NA "GESTAO DE ANUNCIOS" DO ML (v54).
@@ -26,6 +27,8 @@ export interface DetalheDoAnuncio {
   tarifa: number | null;
   frete: number | null;
   freteGratis: boolean | null;
+  /** v100: envio por conta do comprador, frete medido nas vendas reais (false = sem venda, assumido 0) */
+  freteMedido: boolean | null;
   voceRecebe: number | null;
   estoque: number | null;
   visitas7: number | null;
@@ -54,13 +57,16 @@ export function montarDetalhe(e: {
   frete: number | null;
   visitas7: number | null;
   vendas7: number | null;
+  /** v100: frete que o ML cobra do vendedor no envio por conta do comprador (media das vendas) */
+  freteComprador?: FreteDoComprador | null;
 }): DetalheDoAnuncio {
   const it = e.item;
   const preco = it?.price != null ? Number(it.price) : null;
   const agora = e.precoAgora ?? preco;
   const freteGratis = it?.shipping?.free_shipping ?? null;
-  // Envio por conta do comprador: o vendedor nao paga frete (igual a tela do ML).
-  const frete = freteGratis === false ? 0 : e.frete;
+  // Envio por conta do comprador: o ML ainda pode cobrar uma parte do vendedor ("A pagar R$ 6,85").
+  // v100: usa o que ele cobrou nas vendas reais; sem venda medida, 0.
+  const frete = freteGratis === false ? e.freteComprador?.valor ?? 0 : e.frete;
   const voceRecebe = agora != null && e.tarifa != null && frete != null ? agora - e.tarifa - frete : null;
   const tipo = it?.listing_type_id ?? null;
   return {
@@ -72,6 +78,7 @@ export function montarDetalhe(e: {
     tarifa: r2(e.tarifa),
     frete: r2(frete),
     freteGratis,
+    freteMedido: freteGratis === false ? e.freteComprador?.medido ?? false : null,
     voceRecebe: r2(voceRecebe),
     estoque: it?.available_quantity ?? null,
     visitas7: e.visitas7,
@@ -124,7 +131,8 @@ export async function buscarDetalhes(ids: string[], vendas7: Map<string, number>
       tarifa = await getSaleFee(id.slice(0, 3), preco, item.listing_type_id, item.category_id).catch(() => null);
       if (item.shipping?.free_shipping) frete = await getFreteGratis(item, preco).catch(() => null);
     }
-    out.set(id, montarDetalhe({ item, precoAgora, tarifa, frete, visitas7: visitas.get(id) ?? null, vendas7: vendas7.get(id) ?? null }));
+    const freteComprador = item?.shipping?.free_shipping === false ? freteNoEnvioDoComprador(id) : null;
+    out.set(id, montarDetalhe({ item, precoAgora, tarifa, frete, freteComprador, visitas7: visitas.get(id) ?? null, vendas7: vendas7.get(id) ?? null }));
   });
   return out;
 }
