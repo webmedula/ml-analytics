@@ -12,6 +12,7 @@ import {
 import { getCatalogCompetition } from './catalogCompetition';
 import { getMargem } from './margemScan';
 import { chaveSku } from './custos';
+import { freteNoEnvioDoComprador } from './freteVendedor';
 
 /**
  * v58: OPERACAO — as metricas da "Gestao de anuncios" do ML, guardadas por dia.
@@ -155,7 +156,8 @@ async function fazerFoto(): Promise<{ data: string; anuncios: number; falhas: nu
     const cobrado = precoAgora ?? preco;
     if (cobrado != null && it.listing_type_id) {
       tarifa = await getSaleFee(id.slice(0, 3), cobrado, it.listing_type_id, it.category_id).catch(() => null);
-      frete = it.shipping?.free_shipping ? await getFreteGratis(it, cobrado).catch(() => null) : 0;
+      // v100: sem frete gratis, o ML ainda pode cobrar parte do envio do vendedor: media das vendas reais.
+      frete = it.shipping?.free_shipping ? await getFreteGratis(it, cobrado).catch(() => null) : freteNoEnvioDoComprador(id).valor;
     }
     const q = lerQualidade(await getItemPerformanceRaw(id).catch(() => null));
     const e = lerExperiencia(await getPurchaseExperienceRaw(id).catch(() => null));

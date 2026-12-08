@@ -639,3 +639,29 @@ export function pedidosSozinhosDoAnuncio(itemId: string, n = 3): Array<{ orderId
     .all(itemId, n) as Array<{ o: string; q: number }>;
   return r.map((x) => ({ orderId: String(x.o), quantidade: Number(x.q) || 1 }));
 }
+
+/**
+ * v100: frete pago pelo vendedor por unidade, nas vendas do anuncio ja gravadas (coluna frete, rateada
+ * quando o envio e resolvido). Serve para o anuncio com envio por conta do comprador, em que o ML ainda
+ * cobra uma parte do frete do vendedor. null quando nao ha venda com frete resolvido.
+ */
+export function fretePorUnidadeNoBanco(itemId: string, dias = 90): { porUnidade: number; unidades: number } | null {
+  const desde = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10);
+  const r = abrirBanco()
+    .prepare(`SELECT SUM(frete) AS f, SUM(COALESCE(quantidade,1)) AS q FROM vendas
+      WHERE item_id = ? AND frete IS NOT NULL AND COALESCE(status,'') <> 'cancelled' AND data >= ?`)
+    .get(itemId, desde) as { f: number | null; q: number | null } | undefined;
+  if (!r || r.f == null || !r.q) return null;
+  return { porUnidade: Math.round((r.f / r.q) * 100) / 100, unidades: Number(r.q) };
+}
+
+/** v100: ultimos envios do anuncio (pedido com so este anuncio), para conferir o frete na rota de diagnostico. */
+export function enviosDoAnuncio(itemId: string, n = 5): Array<{ orderId: string; shipmentId: string; quantidade: number; frete: number | null }> {
+  const r = abrirBanco()
+    .prepare(`SELECT v.order_id AS o, v.shipment_id AS s, COALESCE(v.quantidade,1) AS q, v.frete AS f FROM vendas v
+      WHERE v.item_id = ? AND v.shipment_id IS NOT NULL AND COALESCE(v.status,'') <> 'cancelled'
+        AND (SELECT COUNT(*) FROM vendas w WHERE w.order_id = v.order_id) = 1
+      ORDER BY v.data_criacao DESC LIMIT ?`)
+    .all(itemId, n) as Array<{ o: string; s: string; q: number; f: number | null }>;
+  return r.map((x) => ({ orderId: String(x.o), shipmentId: String(x.s), quantidade: Number(x.q) || 1, frete: x.f }));
+}

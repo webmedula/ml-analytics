@@ -11,6 +11,9 @@ import { montarFila, resumirFila } from '../core/filaRecriacao';
 import { getMargem, obterSkusDosAnuncios, reaplicarVinculos, refreshMargem } from '../core/margemScan';
 import { importarPlanilhaAnuncios, obterMotivos, obterVinculos, statusVinculos } from '../core/vinculosTiny';
 import { amostraAnunciosTiny } from '../tiny/tinyClient';
+import { freteNoEnvioDoComprador } from '../core/freteVendedor';
+import { enviosDoAnuncio } from '../db/banco';
+import { getItemsAttributes, getShipmentCost, getShipmentCostsRaw } from '../ml/mlClient';
 import { obterDiagnostico, remontarComCustosManuais } from '../core/diagnosticoCustos';
 import { lerReais, listarManuais, removerManual, salvarManual } from '../core/custosManuais';
 import { lucroDaVenda, obterFichas, refreshFichas } from '../core/lucro';
@@ -477,6 +480,28 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
       reply.code(400);
       return { mensagem: err?.message || 'Nao foi possivel ler a planilha.' };
     }
+  });
+
+  // v100: frete que o ML cobra do vendedor num anuncio (inclusive com envio por conta do comprador).
+  app.get('/debug/frete-anuncio', async (req, reply) => {
+    const { itemId } = req.query as { itemId?: string };
+    const id = (itemId || '').trim().toUpperCase();
+    if (!id) { reply.code(400); return { mensagem: 'Informe ?itemId=MLB...' }; }
+    if (!getMlAuthStatus().authenticated) { reply.code(409); return { mensagem: 'Mercado Livre nao autorizado.' }; }
+    const [item] = await getItemsAttributes([id]).catch(() => [] as any[]);
+    const conv = getConversion()?.items.find((x) => x.itemId === id) ?? null;
+    let envios: ReturnType<typeof enviosDoAnuncio> = [];
+    try { envios = enviosDoAnuncio(id, 5); } catch { /* sem banco */ }
+    const custos = [];
+    for (const e of envios) custos.push({ ...e, fretePorUnidadeGravado: e.frete != null ? Math.round((e.frete / e.quantidade) * 100) / 100 : null, lidoAgora: await getShipmentCost(e.shipmentId), respostaDoMl: await getShipmentCostsRaw(e.shipmentId) });
+    return {
+      itemId: id,
+      envio: item?.shipping ?? null,
+      preco: item?.price ?? null,
+      freteUsado: freteNoEnvioDoComprador(id),
+      vendas30: conv ? { unidades: conv.vendas30, frete: conv.frete30 } : null,
+      ultimosEnvios: custos,
+    };
   });
 
   app.get('/debug/vinculos-tiny', async (req, reply) => {

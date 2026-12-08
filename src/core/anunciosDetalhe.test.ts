@@ -17,6 +17,12 @@ describe('dados do anúncio como na Gestão de anúncios do ML', () => {
     expect(montarDetalhe({ ...base, tarifa: null }).voceRecebe).toBeNull();
     expect(montarDetalhe({ item: null, precoAgora: null, tarifa: null, frete: null, visitas7: null, vendas7: null })).toMatchObject({ preco: null, voceRecebe: null, conversao7: null });
   });
+
+  it('envio por conta do comprador com frete cobrado do vendedor (MLB5483206325: 19 − 2,18 − 6,85 = 9,97)', () => {
+    const base = { item: { price: 19, listing_type_id: 'gold_special', shipping: { free_shipping: false } }, precoAgora: null, tarifa: 2.18, frete: null, visitas7: 409, vendas7: 42 };
+    expect(montarDetalhe({ ...base, freteComprador: { valor: 6.85, medido: true, unidades: 40 } })).toMatchObject({ frete: 6.85, voceRecebe: 9.97, freteMedido: true });
+    expect(montarDetalhe({ ...base, freteComprador: { valor: 0, medido: false, unidades: 0 } })).toMatchObject({ frete: 0, voceRecebe: 16.82, freteMedido: false });
+  });
 });
 
 describe('custo manual', () => {

@@ -1420,7 +1420,7 @@ function renderCustos() {
       const margemCel = mu == null ? '—' : '<b>' + fmtMoney(mu) + '</b>' + (t.margemUnitariaBase === 'media30' ? ' <span class="muted" title="média dos 30 dias (sem os dados de hoje do ML)">*</span>' : '') +
         (total != null ? '<br><span class="muted" style="font-size:11px">' + fmtMoney(total) + ' em 30d</span>' : '');
       const preco = m.preco == null ? '—' : (m.precoPromocao != null ? '<s class="muted">' + fmtMoney(m.preco) + '</s><br>' + fmtMoney(m.precoPromocao) : fmtMoney(m.preco));
-      const recebe = m.voceRecebe == null ? '—' : '<b>' + fmtMoney(m.voceRecebe) + '</b><br><span class="muted" style="font-size:11px">tarifa ' + fmtMoney(m.tarifa) + (m.freteGratis === false ? ' · frete do comprador' : ' · frete ' + fmtMoney(m.frete)) + '</span>';
+      const recebe = m.voceRecebe == null ? '—' : '<b>' + fmtMoney(m.voceRecebe) + '</b><br><span class="muted" style="font-size:11px">tarifa ' + fmtMoney(m.tarifa) + (m.freteGratis === false ? (m.frete ? ' · envio do comprador, você paga ' + fmtMoney(m.frete) : (m.freteMedido === false ? ' · envio do comprador (sem venda para medir o frete)' : ' · envio do comprador, sem frete')) : ' · frete ' + fmtMoney(m.frete)) + '</span>';
       const sete = m.visitas7 == null && m.vendas7 == null ? '—' : (m.visitas7 ?? '—') + ' vis.<br>' + (m.vendas7 ?? '—') + ' vend. · ' + fmtPct(m.conversao7);
       return '<tr><td class="title-cell" title="' + esc(t.titulo) + '"><b>' + esc(t.sku || 'sem SKU') + '</b> ' + titulo + '<br><span class="muted" style="font-size:11px">' + esc(sub) + '</span></td>' +
         '<td class="num">' + t.unidades + '</td><td class="num">' + fmtMoney(t.bruto) + '</td><td class="num">' + fmtMoney(t.liquido) + '</td>' +
