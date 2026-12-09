@@ -1,5 +1,16 @@
 # tiny-analytics
 
+> **v106 (2026-12-09):** radar de produtos — **mais vendidos do Google Shopping** como fonte. Uma consulta por foto ao relatório
+> oficial `best_sellers_product_cluster_view` da Merchant API traz o ranking semanal do Brasil nas categorias principais do Google,
+> com a posição da semana anterior e se a procura subiu. Produto parecido (pelo título) com uma ideia do radar conta como mais uma
+> fonte e soma até 17 pontos; no pé da aba entra o bloco "Em alta no Google Shopping" (quem entrou, subiu 3+ posições ou está com
+> procura crescendo), com filtro por categoria. Variáveis: `GOOGLE_MERCHANT_ID` (número da conta do Merchant Center) e
+> `GOOGLE_MERCHANT_CREDENCIAL` (JSON da conta de serviço do Google Cloud, inteiro ou em base64; a conta de serviço entra como
+> usuária do Merchant Center). Opcionais: `GOOGLE_MERCHANT_EMAIL` (registro do projeto na Merchant API, feito sozinho na primeira
+> recusa), `GOOGLE_MERCHANT_CATEGORIAS` (ids de categorias mais finas), `RADAR_GOOGLE_PRODUTOS=2000`. Campos conferidos no documento
+> de descoberta da API; **não conferido com conta real** se o Brasil tem ranking nem os requisitos mínimos que o Google exige da
+> conta: se recusar, o motivo aparece em "Detalhes técnicos" e em `/debug/radar-produtos?key=`.
+
 > **v89 (2026-12-07):** aba Promoções ganha o bloco **"📈 Promoção vale a pena? Histórico de vendas"**. Mostra, por anúncio, os meses com promoção (metade ou mais das vendas com 3%+ de desconto) contra os meses sem promoção: vendas por dia, quanto recebeu por dia (pago − tarifa − frete), desconto médio, veredito (compensou, não compensou, deu na mesma, falta comparação) e o detalhe mês a mês. O desconto de cada venda vem do `full_unit_price` do pedido, guardado na nova coluna `vendas.preco_cheio`; venda antiga sem ele usa o preço de referência do anúncio. Botão **"Buscar 12 meses de vendas no ML"**: busca em segundo plano, semana a semana, sem consultar frete (estimado pela média do anúncio). Rotas `GET /api/promocoes/historico-precos` e `POST /api/promocoes/historico-precos/buscar`.
 
 > **v88 (2026-12-07):** Adesão automática ganha a regra **"anúncio sem nenhuma promoção"** (desligada por padrão). Ligada, em anúncio sem promoção ativa nem programada, entra na proposta que deixa o vendedor recebendo mais, mesmo que reduza o que recebe hoje. Limites: nunca dá prejuízo, desconto até `descontoMaxPct` (padrão 15%) do preço de hoje e, com custo no Tiny, lucro ≥ margem mínima. Em empate, vai a que dura mais. Vale também na simulação.

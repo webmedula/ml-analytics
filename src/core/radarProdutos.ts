@@ -5,6 +5,7 @@ import { config } from '../config';
 import { logger } from '../logger';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 import { consultaDoProduto, pontosPorVisualizacoes, procurarNoYoutube, ProcuraNoYoutube, youtubeCru, lerYoutube, youtubeLigado } from './radarYoutube';
+import { emAltaNoGoogle, googleShoppingCru, googleShoppingLigado, lerGoogleShopping, maisVendidosDoGoogle, pontosDoGoogle, ProdutoGoogle, sinalDoGoogle } from './radarGoogleShopping';
 import { agoraEmBrasilia, categoriasAcima, categoriasPorTexto, deveTirarFoto, ItemMaisVendido, maisVendidosDaCategoria, Tendencia, tendencias } from './mercado';
 
 /**
@@ -62,6 +63,9 @@ export interface TemaNaFoto {
 export interface FotoDoRadar {
   data: string; // ISO
   temas: TemaNaFoto[];
+  /** v106: ranking de mais vendidos do Google Shopping no Brasil (vale para a foto toda, nao por tema). */
+  googleShopping?: ProdutoGoogle[];
+  erroGoogle?: string;
 }
 
 export interface Ideia {
@@ -85,6 +89,8 @@ export interface Ideia {
   aliexpress: { preco: number | null; pedidos: number | null; link: string | null; titulo: string } | null;
   /** v75: videos dos ultimos 30 dias no YouTube Brasil sobre o produto (so os mais vendidos de cada tema sao consultados). */
   youtube: { visualizacoes: number; videos: number; consulta: string; maisVisto: { titulo: string; link: string; visualizacoes: number; canal: string | null } | null } | null;
+  /** v106: o produto parecido no ranking de mais vendidos do Google Shopping. */
+  google: { titulo: string; posicao: number; antes: number | null; categoria: string | null; procura: ProdutoGoogle['procura']; mudanca: ProdutoGoogle['mudanca'] } | null;
   /** Preco de venda no Brasil (Shopee, senao ML) dividido pelo preco na AliExpress. */
   vezesOPrecoDaOrigem: number | null;
   imagem: string | null;
@@ -205,7 +211,8 @@ const arred = (n: number, casas = 1) => Math.round(n * 10 ** casas) / 10 ** casa
  * Cruza as fontes de um tema e pontua (0 a 100).
  * Base: cada produto da Shopee e cada mais vendido do ML; os dois viram uma ideia so quando os titulos batem.
  */
-export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined): Ideia[] {
+export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined, google: ProdutoGoogle[] = []): Ideia[] {
+  const palavrasGoogle = google.map((g) => ({ g, p: palavrasDoTitulo(g.titulo) }));
   const vendasAntes = new Map((anterior?.shopee || []).map((p) => [p.id, p.vendas]));
   const posAntes = new Map((anterior?.mlMaisVendidos || []).map((m) => [m.id, m.posicao]));
   const haAnterior = !!anterior && (anterior.shopee.length > 0 || anterior.mlMaisVendidos.length > 0);
@@ -312,6 +319,19 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
       sinais.push(`${yt.visualizacoes.toLocaleString('pt-BR')} visualizações em vídeos do último mês no YouTube`);
     }
 
+    // v106: o titulo do Google e curto (nome do produto); vale o parecido mais bem colocado.
+    let gg: ProdutoGoogle | null = null;
+    let notaG = 0;
+    for (const x of palavrasGoogle) {
+      const s = semelhanca(b.palavras, x.p);
+      if (s >= 0.6 && (s > notaG || (s === notaG && gg && x.g.posicao < gg.posicao))) [gg, notaG] = [x.g, s];
+    }
+    if (gg) {
+      fontes++;
+      pontos += pontosDoGoogle(gg);
+      sinais.push(sinalDoGoogle(gg));
+    }
+
     const novo = haAnterior && ((b.shopee ? !vendasAntes.has(b.shopee.id) : true) && (b.ml ? !posAntes.has(b.ml.id) : true));
     if (novo && !sinais.includes('entrou na lista do ML esta semana')) sinais.push('novo no radar');
 
@@ -327,6 +347,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
       buscaMl: busca ? { termo: busca.termo, grupo: busca.grupo } : null,
       aliexpress: ali ? { preco: ali.preco, pedidos: ali.pedidos, link: ali.link, titulo: ali.titulo } : null,
       youtube: yt ? { visualizacoes: yt.visualizacoes, videos: yt.videos, consulta: yt.consulta, maisVisto: yt.maisVisto } : null,
+      google: gg ? { titulo: gg.titulo, posicao: gg.posicao, antes: gg.antes, categoria: gg.categoria, procura: gg.procura, mudanca: gg.mudanca } : null,
       vezesOPrecoDaOrigem: vezes,
       imagem: b.shopee?.imagem ?? ali?.imagem ?? null,
       novoNoRadar: novo,
@@ -338,7 +359,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
 
 export function ideiasDaFoto(atual: FotoDoRadar, anterior: FotoDoRadar | null): Ideia[] {
   return atual.temas
-    .flatMap((t) => ideiasDoTema(t, anterior?.temas.find((x) => x.tema === t.tema)))
+    .flatMap((t) => ideiasDoTema(t, anterior?.temas.find((x) => x.tema === t.tema), atual.googleShopping || []))
     .sort((x, y) => y.pontos - x.pontos || y.fontes - x.fontes);
 }
 
@@ -376,6 +397,7 @@ export const fontesLigadas = () => ({
   aliexpress: !!(config.aliexpressAppKey && config.aliexpressAppSecret),
   mercadoLivre: getMlAuthStatus().authenticated,
   youtube: youtubeLigado(),
+  googleShopping: googleShoppingLigado(),
 });
 
 async function pedir(url: string, init: RequestInit): Promise<any> {
@@ -679,6 +701,15 @@ export function tirarFotoDoRadar(): Promise<FotoDoRadar> {
       }
       await esperar(2000);
     }
+    // v106: o ranking do Google e um so para a foto (nao depende do tema).
+    if (ligadas.googleShopping) {
+      estado.tema = 'Google Shopping';
+      try {
+        foto.googleShopping = await maisVendidosDoGoogle();
+      } catch (err) {
+        foto.erroGoogle = msg(err);
+      }
+    }
     const a = ler();
     salvar({ ...a, fotos: [...a.fotos, foto] });
     logger.info(`[RADAR-PRODUTOS] Foto guardada (${foto.temas.length} tema(s)).`);
@@ -735,6 +766,8 @@ export interface ConsultaDoRadar {
   fotoAtual: string | null;
   fotoAnterior: string | null;
   errosPorTema: Array<{ tema: string; erros: string[] }>;
+  /** v106: produtos em alta no ranking do Google Shopping (entraram, subiram ou com procura crescendo). */
+  googleShopping: { semana: string | null; total: number; emAlta: ProdutoGoogle[] } | null;
   ideias: Ideia[];
   resumoEmTexto: string | null;
 }
@@ -746,7 +779,7 @@ export function consultarRadarDeProdutos(entrada: { tema?: string; limite?: numb
   const base = { fontes: fontesLigadas(), temas: a.temas, andamento: { ...estado } };
   if (!atual) {
     return {
-      ...base, disponivel: false, fotoAtual: null, fotoAnterior: null, errosPorTema: [], ideias: [], resumoEmTexto: null,
+      ...base, disponivel: false, fotoAtual: null, fotoAnterior: null, errosPorTema: [], googleShopping: null, ideias: [], resumoEmTexto: null,
       mensagem: 'Ainda não há foto do radar de produtos. Ela sai sozinha na segunda de manhã, ou pelo botão "Buscar agora" do painel.',
     };
   }
@@ -763,7 +796,17 @@ export function consultarRadarDeProdutos(entrada: { tema?: string; limite?: numb
     disponivel: true,
     fotoAtual: atual.data,
     fotoAnterior: anterior?.data ?? null,
-    errosPorTema: atual.temas.filter((t) => t.erros.length).map((t) => ({ tema: t.tema, erros: t.erros })),
+    errosPorTema: [
+      ...atual.temas.filter((t) => t.erros.length).map((t) => ({ tema: t.tema, erros: t.erros })),
+      ...(atual.erroGoogle ? [{ tema: 'Google Shopping', erros: [atual.erroGoogle] }] : []),
+    ],
+    googleShopping: atual.googleShopping?.length
+      ? {
+        semana: atual.googleShopping[0].semana,
+        total: atual.googleShopping.length,
+        emAlta: atual.googleShopping.filter(emAltaNoGoogle).slice(0, 400),
+      }
+      : null,
     ideias: ideias.slice(0, Number.isFinite(n) && n > 0 ? Math.min(1000, Math.trunc(n)) : 1000),
     resumoEmTexto,
   };
@@ -789,6 +832,7 @@ export async function sondarRadarDeProdutos(tema = 'pet'): Promise<unknown> {
       tentar('Shopee', l.shopee, () => shopeeCru(tema, 3), lerShopee),
       tentar('AliExpress', l.aliexpress, () => aliexpressCru(tema, 3), lerAliexpress),
       tentar('YouTube', l.youtube, () => youtubeCru(tema), (r) => lerYoutube(r.busca, r.estatisticas)),
+      tentar('Google Shopping', l.googleShopping, () => googleShoppingCru(5), lerGoogleShopping),
     ]),
   };
 }

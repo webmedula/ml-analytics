@@ -2410,6 +2410,8 @@ async function salvarTemasRadar() {
 }
 
 function setRadarTema(t) { radarTema = t; renderRadar(); }
+let radarGoogleCat = '';
+function setRadarGoogleCat(c) { radarGoogleCat = c; renderRadar(); }
 
 function renderRadar() {
   const r = radar; if (!r) return;
@@ -2421,13 +2423,14 @@ function renderRadar() {
 
   const f = r.fontes || {};
   const luz = (ok, nome, falta) => '<span>' + (ok ? '🟢' : '⚪') + ' ' + nome + (ok ? '' : ' <span class="muted">(' + falta + ')</span>') + '</span>';
-  let h = '<div class="muted">Ideias de produto novo: o que mais vende na Shopee e no Mercado Livre, as buscas que estão crescendo, a atenção no YouTube e o preço na AliExpress. ' +
+  let h = '<div class="muted">Ideias de produto novo: o que mais vende na Shopee e no Mercado Livre, as buscas que estão crescendo, a atenção no YouTube, o ranking do Google Shopping e o preço na AliExpress. ' +
     'Quanto mais fontes apontam o mesmo produto, mais forte o sinal. A busca roda sozinha toda segunda de manhã.</div>' +
     '<div class="radar-fontes">' +
     luz(f.mercadoLivre, 'Mercado Livre', 'desconectado') +
     luz(f.shopee, 'Shopee', 'falta a chave de afiliado') +
     luz(f.aliexpress, 'AliExpress', 'falta a chave de afiliado') +
-    luz(f.youtube, 'YouTube', 'falta a chave') + '</div>' +
+    luz(f.youtube, 'YouTube', 'falta a chave') +
+    luz(f.googleShopping, 'Google Shopping', 'falta ligar o Merchant Center') + '</div>' +
     '<div class="muted" id="radarAviso">' + (and.ultimaFalha ? 'A última busca falhou: ' + esc(and.ultimaFalha) : '') + '</div>';
 
   h += '<details style="margin:8px 0"><summary class="muted">Temas pesquisados (' + (r.temas || []).length + ')</summary>' +
@@ -2476,6 +2479,25 @@ function renderRadar() {
     ? '<div class="table-scroll"><table><thead><tr><th>Pontos</th><th></th><th>Produto e sinais</th><th class="num">Shopee</th><th class="num">Mercado Livre</th><th class="num" title="Preço de hoje vezes o total vendido. Só ordem de grandeza.">Faturou na Shopee (estimado)</th><th class="num" title="Outros anúncios parecidos entre os mais vendidos do tema na Shopee">Parecidos</th>' + (comYt ? '<th class="num" title="Soma das visualizações dos 10 vídeos mais vistos sobre o produto, publicados nos últimos 30 dias no Brasil. Só os mais vendidos de cada tema são consultados.">YouTube (30 dias)</th>' : '') + (comAli ? '<th class="num">AliExpress (origem)</th><th class="num" title="Preço de venda no Brasil dividido pelo preço na AliExpress">Venda ÷ origem</th>' : '') + '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="muted" style="margin-top:8px">O Mercado Livre não informa o preço dos concorrentes para o nosso aplicativo; use "ver preço" para abrir a página do produto. ' + (comAli ? 'O preço da AliExpress é o de varejo para o Brasil, só uma referência: o custo de importação em volume costuma ser bem menor. ' : '') + '' + (comYt ? '"YouTube" soma as visualizações dos vídeos do último mês sobre o produto (clique para abrir o mais visto); só os ' + 'mais vendidos de cada tema são consultados. ' : '') + '"Faturou na Shopee" é o preço de hoje vezes o total vendido desde que o anúncio existe, só para ordem de grandeza. A ligação entre as fontes é feita pelo título, então confira o produto no link antes de decidir.</div>'
     : '<div class="muted">Nenhuma ideia neste filtro.</div>';
+  // v106: produtos em alta no ranking de mais vendidos do Google Shopping (vale para todos os temas).
+  const gs = r.googleShopping;
+  if (gs && gs.emAlta && gs.emAlta.length) {
+    const cats = [...new Set(gs.emAlta.map(p => p.categoria || 'Sem categoria'))].sort();
+    if (radarGoogleCat && !cats.includes(radarGoogleCat)) radarGoogleCat = '';
+    const procura = { muito_baixa: 'muito baixa', baixa: 'baixa', media: 'média', alta: 'alta', muito_alta: 'muito alta' };
+    const linhasG = gs.emAlta.filter(p => !radarGoogleCat || (p.categoria || 'Sem categoria') === radarGoogleCat).slice(0, 100).map(p =>
+      '<tr><td class="num">' + p.posicao + 'º</td>' +
+      '<td class="num">' + (p.antes == null ? '<span class="tag novo">entrou</span>' : p.antes + 'º') + '</td>' +
+      '<td>' + link('https://www.google.com/search?tbm=shop&gl=br&hl=pt-BR&q=' + encodeURIComponent(p.titulo), esc(p.titulo)) +
+        (p.marca ? '<div class="muted" style="font-size:12px">' + esc(p.marca) + '</div>' : '') + '</td>' +
+      '<td>' + esc(p.caminho || p.categoria || '—') + '</td>' +
+      '<td>' + (p.mudanca === 'subindo' ? '▲ subindo' : p.mudanca === 'caindo' ? '▼ caindo' : 'estável') + (p.procura ? '<div class="muted" style="font-size:12px">' + procura[p.procura] + '</div>' : '') + '</td></tr>').join('');
+    h += '<details style="margin-top:16px"' + (radarGoogleCat ? ' open' : '') + '><summary><b>Em alta no Google Shopping</b> <span class="muted">(' + gs.emAlta.length + ' produtos' + (gs.semana ? ', semana de ' + gs.semana.split('-').reverse().join('/') : '') + ')</span></summary>' +
+      '<div class="muted" style="margin:6px 0">Ranking oficial de mais vendidos do Google no Brasil, por categoria. Aqui ficam só os que entraram no ranking, subiram 3 posições ou mais, ou estão com a procura crescendo. Vale para todos os temas.</div>' +
+      '<div class="row" style="margin:8px 0;flex-wrap:wrap"><button class="chip' + (radarGoogleCat === '' ? ' active' : '') + '" onclick="setRadarGoogleCat(\'\')">Todas</button>' +
+      cats.map(c => '<button class="chip' + (radarGoogleCat === c ? ' active' : '') + '" data-c="' + esc(c) + '" onclick="setRadarGoogleCat(this.dataset.c)">' + esc(c) + '</button>').join('') + '</div>' +
+      '<div class="table-scroll"><table><thead><tr><th class="num">Posição</th><th class="num">Semana passada</th><th>Produto</th><th>Categoria</th><th>Procura</th></tr></thead><tbody>' + linhasG + '</tbody></table></div></details>';
+  }
   // v74: o aviso de fonte que nao respondeu saiu do topo (a Shopee falha de vez em quando e o radar ja tenta de novo
   // sozinho). Fica so esta linha fechada no rodape, para diagnostico.
   if ((r.errosPorTema || []).length) {
