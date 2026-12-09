@@ -406,6 +406,21 @@ export async function getSalesByItem(
   dias = 30,
   janela?: { deIso: string; ateIso: string; max?: number },
 ): Promise<{ porItem: Map<string, VendasDoAnuncio>; linhas: LinhaDePedido[]; truncado: boolean }> {
+  // v107: 30 dias de uma vez passavam do teto de 4000 pedidos (ordem do mais novo para o mais velho) e os dias mais
+  // antigos ficavam de fora: MLB3616985151 mostrava 201 unidades em vez de ~600. Agora vai de 7 em 7 dias, como o historico.
+  if (!janela && dias > 7) {
+    const agora = Date.now();
+    const passo = 7 * 86400000;
+    const linhasTodas: LinhaDePedido[] = [];
+    let cortado = false;
+    for (let fim = agora; fim > agora - dias * 86400000; fim -= passo) {
+      const ini = Math.max(agora - dias * 86400000, fim - passo);
+      const r = await getSalesByItem(0, { deIso: new Date(ini).toISOString(), ateIso: new Date(fim).toISOString(), max: 9000 });
+      linhasTodas.push(...r.linhas);
+      if (r.truncado) cortado = true;
+    }
+    return { ...somarLinhas(linhasTodas), truncado: cortado };
+  }
   const sellerId = await getMlUserId();
   const now = Date.now();
   const fromIso = janela?.deIso ?? new Date(now - dias * 24 * 60 * 60 * 1000).toISOString();
@@ -475,6 +490,31 @@ export async function getSalesByItem(
     if (orders.length === 0 || offset >= total || offset >= MAX) break;
   }
   return { porItem: out, linhas, truncado };
+}
+
+/**
+ * v107: junta as linhas de varias janelas: tira a venda repetida na emenda (mesmo pedido e anuncio) e soma por anuncio.
+ * O frete fica zerado aqui (e resolvido depois, envio por envio), igual a varredura de uma janela so. PURA.
+ */
+export function somarLinhas(linhas: LinhaDePedido[]): { porItem: Map<string, VendasDoAnuncio>; linhas: LinhaDePedido[] } {
+  const vistas = new Set<string>();
+  const unicas: LinhaDePedido[] = [];
+  for (const l of linhas) {
+    const k = l.orderId ? `${l.orderId}|${l.itemId}|${l.variationId ?? ''}` : null;
+    if (k) { if (vistas.has(k)) continue; vistas.add(k); }
+    unicas.push(l);
+  }
+  const porItem = new Map<string, VendasDoAnuncio>();
+  for (const l of unicas) {
+    const c = porItem.get(l.itemId) || vazio();
+    const q = Number(l.quantidade ?? 0) || 0;
+    const com = l.saleFee != null ? l.saleFee * q : 0;
+    c.unidades += q; c.bruto += l.valor; c.comissao += com;
+    if (l.saleFee == null) c.itensSemComissao += 1;
+    if (l.dentro7) { c.unidadesD7 += q; c.brutoD7 += l.valor; c.comissaoD7 += com; }
+    porItem.set(l.itemId, c);
+  }
+  return { porItem, linhas: unicas };
 }
 
 /** Compatibilidade: so as unidades, derivadas do mesmo varrimento. */

@@ -1,6 +1,6 @@
 # tiny-analytics
 
-> **v106 (2026-12-09):** radar de produtos — **mais vendidos do Google Shopping** como fonte. Uma consulta por foto ao relatório
+> **v108 (2026-12-09):** radar de produtos — **mais vendidos do Google Shopping** como fonte. Uma consulta por foto ao relatório
 > oficial `best_sellers_product_cluster_view` da Merchant API traz o ranking semanal do Brasil nas categorias principais do Google,
 > com a posição da semana anterior e se a procura subiu. Produto parecido (pelo título) com uma ideia do radar conta como mais uma
 > fonte e soma até 17 pontos; no pé da aba entra o bloco "Em alta no Google Shopping" (quem entrou, subiu 3+ posições ou está com

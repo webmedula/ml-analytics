@@ -63,7 +63,7 @@ export interface TemaNaFoto {
 export interface FotoDoRadar {
   data: string; // ISO
   temas: TemaNaFoto[];
-  /** v106: ranking de mais vendidos do Google Shopping no Brasil (vale para a foto toda, nao por tema). */
+  /** v108: ranking de mais vendidos do Google Shopping no Brasil (vale para a foto toda, nao por tema). */
   googleShopping?: ProdutoGoogle[];
   erroGoogle?: string;
 }
@@ -89,7 +89,7 @@ export interface Ideia {
   aliexpress: { preco: number | null; pedidos: number | null; link: string | null; titulo: string } | null;
   /** v75: videos dos ultimos 30 dias no YouTube Brasil sobre o produto (so os mais vendidos de cada tema sao consultados). */
   youtube: { visualizacoes: number; videos: number; consulta: string; maisVisto: { titulo: string; link: string; visualizacoes: number; canal: string | null } | null } | null;
-  /** v106: o produto parecido no ranking de mais vendidos do Google Shopping. */
+  /** v108: o produto parecido no ranking de mais vendidos do Google Shopping. */
   google: { titulo: string; posicao: number; antes: number | null; categoria: string | null; procura: ProdutoGoogle['procura']; mudanca: ProdutoGoogle['mudanca'] } | null;
   /** Preco de venda no Brasil (Shopee, senao ML) dividido pelo preco na AliExpress. */
   vezesOPrecoDaOrigem: number | null;
@@ -319,7 +319,7 @@ export function ideiasDoTema(atual: TemaNaFoto, anterior: TemaNaFoto | undefined
       sinais.push(`${yt.visualizacoes.toLocaleString('pt-BR')} visualizações em vídeos do último mês no YouTube`);
     }
 
-    // v106: o titulo do Google e curto (nome do produto); vale o parecido mais bem colocado.
+    // v108: o titulo do Google e curto (nome do produto); vale o parecido mais bem colocado.
     let gg: ProdutoGoogle | null = null;
     let notaG = 0;
     for (const x of palavrasGoogle) {
@@ -701,7 +701,7 @@ export function tirarFotoDoRadar(): Promise<FotoDoRadar> {
       }
       await esperar(2000);
     }
-    // v106: o ranking do Google e um so para a foto (nao depende do tema).
+    // v108: o ranking do Google e um so para a foto (nao depende do tema).
     if (ligadas.googleShopping) {
       estado.tema = 'Google Shopping';
       try {
@@ -766,7 +766,7 @@ export interface ConsultaDoRadar {
   fotoAtual: string | null;
   fotoAnterior: string | null;
   errosPorTema: Array<{ tema: string; erros: string[] }>;
-  /** v106: produtos em alta no ranking do Google Shopping (entraram, subiram ou com procura crescendo). */
+  /** v108: produtos em alta no ranking do Google Shopping (entraram, subiram ou com procura crescendo). */
   googleShopping: { semana: string | null; total: number; emAlta: ProdutoGoogle[] } | null;
   ideias: Ideia[];
   resumoEmTexto: string | null;

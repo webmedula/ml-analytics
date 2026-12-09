@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { config } from '../config';
 
 /**
- * GOOGLE SHOPPING NO RADAR DE PRODUTOS (v106): o ranking oficial de mais vendidos do Google.
+ * GOOGLE SHOPPING NO RADAR DE PRODUTOS (v108): o ranking oficial de mais vendidos do Google.
  *
  * Merchant API, relatorio `best_sellers_product_cluster_view` (o mesmo "Mais vendidos" do Google Merchant Center):
  * para cada categoria do Google, os produtos mais populares do pais na semana, a posicao da semana anterior e se a
