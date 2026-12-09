@@ -32,7 +32,7 @@ const backupKeyEnv = envDeUmDestes(['BACKUP_API_KEY', 'BACKUP_PANEL_API_KEY', 'P
 
 export const config = {
   /** Versao — atualize a cada release. Exibida no cabecalho e em /health, sempre vinda do SERVIDOR. */
-  appVersion: 'analytics v107 (2026-12-09)',
+  appVersion: 'analytics v108 (2026-12-09)',
 
   port: Number(process.env.PORT || 3010),
   serviceApiKey: process.env.SERVICE_API_KEY || '',
@@ -78,6 +78,19 @@ export const config = {
   youtubeApiKey: envDeUmDestes(['YOUTUBE_API_KEY', 'GOOGLE_API_KEY']).valor,
   /** v75: quantos produtos por tema vao ao YouTube (cada um custa 100 das 10.000 unidades diarias da chave). */
   radarYoutubePorTema: inteiroPositivo(process.env.RADAR_YOUTUBE_POR_TEMA, 5),
+  /**
+   * v108: mais vendidos do Google Shopping (Merchant API). Numero da conta do Merchant Center e o JSON da conta
+   * de servico do Google Cloud (colado inteiro ou em base64). Sem os dois a fonte fica desligada.
+   */
+  googleMerchantId: envDeUmDestes(['GOOGLE_MERCHANT_ID', 'MERCHANT_CENTER_ID']).valor,
+  googleMerchantCredencial: envDeUmDestes(['GOOGLE_MERCHANT_CREDENCIAL', 'GOOGLE_MERCHANT_CREDENTIALS']).valor,
+  /** v108: e-mail (conta Google de gente, nao a de servico) usado so no registro do projeto na Merchant API. Opcional. */
+  googleMerchantEmail: envDeUmDestes(['GOOGLE_MERCHANT_EMAIL']).valor,
+  googleMerchantPais: String(process.env.GOOGLE_MERCHANT_PAIS || 'BR'),
+  /** v108: ids de categorias do Google (taxonomia) para pedir a parte, alem das principais. Separados por virgula. */
+  googleMerchantCategorias: String(process.env.GOOGLE_MERCHANT_CATEGORIAS || '').split(',').map((x) => x.replace(/\D/g, '')).filter(Boolean).slice(0, 15),
+  /** v108: quantas linhas do ranking pedir (vem intercalado: o 1o de cada categoria principal, depois o 2o...). */
+  radarGoogleProdutos: inteiroPositivo(process.env.RADAR_GOOGLE_PRODUTOS, 2000),
   /** Quantos produtos pedir por termo em cada fonte. */
   radarProdutosPorTermo: inteiroPositivo(process.env.RADAR_PRODUTOS_POR_TERMO, 20),
   radarProdutosFotosRetencao: inteiroPositivo(process.env.RADAR_PRODUTOS_FOTOS_RETENCAO, 12),
