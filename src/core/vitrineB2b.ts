@@ -18,14 +18,21 @@ export interface AnuncioParaVitrine {
   fotos: string[];
   /** Quando o SKU e de uma variacao do anuncio: "Cor: Azul". */
   variacao: string | null;
+  /** Preco de venda no anuncio (da variacao, quando o SKU e dela). null quando o ML nao informa. */
+  preco: number | null;
 }
 
-const CAMPOS = ['id', 'title', 'status', 'category_id', 'pictures', 'attributes', 'seller_custom_field', 'variations'];
+const CAMPOS = ['id', 'title', 'status', 'category_id', 'pictures', 'attributes', 'seller_custom_field', 'variations', 'price'];
 const MAX_FOTOS = 8;
 
 function texto(v: unknown): string | null {
   const s = typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '';
   return s ? s : null;
+}
+
+function precoDe(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
 }
 
 function skuDe(alvo: any): string | null {
@@ -55,12 +62,13 @@ export function entradasDoAnuncio(item: any, categoria: string | null): AnuncioP
   const titulo = texto(item?.title) ?? '';
   const out: AnuncioParaVitrine[] = [];
   const vistos = new Set<string>();
-  const guardar = (sku: string | null, fotos: string[], variacao: string | null) => {
+  const precoDoItem = precoDe(item?.price);
+  const guardar = (sku: string | null, fotos: string[], variacao: string | null, preco: number | null = precoDoItem) => {
     if (!sku) return;
     const chave = sku.toUpperCase();
     if (vistos.has(chave)) return;
     vistos.add(chave);
-    out.push({ sku, itemId, titulo, categoria, fotos, variacao });
+    out.push({ sku, itemId, titulo, categoria, fotos, variacao, preco });
   };
 
   guardar(skuDe(item), todas, null);
@@ -79,7 +87,7 @@ export function entradasDoAnuncio(item: any, categoria: string | null): AnuncioP
       })
       .filter(Boolean)
       .join(', ');
-    guardar(skuDe(v), daVariacao.length ? daVariacao : todas, combinacao || null);
+    guardar(skuDe(v), daVariacao.length ? daVariacao : todas, combinacao || null, precoDe(v?.price) ?? precoDoItem);
   }
 
   // Anuncio sem SKU proprio mas com variacoes: extrairSku ja cobre os formatos antigos.
@@ -93,7 +101,9 @@ export function juntarPorSku(entradas: AnuncioParaVitrine[]): AnuncioParaVitrine
   for (const e of entradas) {
     const chave = e.sku.toUpperCase();
     const atual = porSku.get(chave);
-    if (!atual || e.fotos.length > atual.fotos.length) porSku.set(chave, e);
+    if (!atual) porSku.set(chave, e);
+    else if (e.fotos.length > atual.fotos.length) porSku.set(chave, { ...e, preco: e.preco ?? atual.preco });
+    else if (atual.preco == null && e.preco != null) porSku.set(chave, { ...atual, preco: e.preco });
   }
   return [...porSku.values()];
 }
