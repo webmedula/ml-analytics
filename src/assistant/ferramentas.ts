@@ -281,7 +281,7 @@ export const FERRAMENTAS: DefinicaoDeFerramenta[] = [
   {
     name: 'pesquisar_produto',
     description:
-      'PESQUISA NA HORA (v107), para QUALQUER produto ou termo, fora dos temas fixos do radar: procura agora nas fontes oficiais ' +
+      'PESQUISA NA HORA (v109), para QUALQUER produto ou termo, fora dos temas fixos do radar: procura agora nas fontes oficiais ' +
       'ligadas, todas de uma vez: Shopee (mais vendidos do termo, com preco, vendidos e nota), Mercado Livre (mais vendidos e buscas ' +
       'em alta da categoria do termo), AliExpress (preco na origem, se ligada) e YouTube (videos do ultimo mes sobre o termo, com ' +
       'visualizacoes). Tambem cruza as fontes e da pontos (0-100) como o radar. Use para "pesquisa X na Shopee", "X esta vendendo?", ' +

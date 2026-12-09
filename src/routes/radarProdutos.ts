@@ -7,7 +7,7 @@ import { consultarRadarDeProdutos, salvarTemas, sondarRadarDeProdutos, tirarFoto
  * - GET  /api/radar-produtos?tema=&todos=1: ideias da ultima foto, ja cruzadas e pontuadas.
  * - POST /api/radar-produtos/foto: busca agora, em segundo plano (alguns minutos); o andamento vem no GET.
  * - PUT  /api/radar-produtos/temas { temas: [...] }: troca a lista de temas pesquisados.
- * - /debug/pesquisa-produto?key=&termo=: v107, a pesquisa na hora que o Gerente usa (pesquisar_produto).
+ * - /debug/pesquisa-produto?key=&termo=: v109, a pesquisa na hora que o Gerente usa (pesquisar_produto).
  * - /debug/radar-produtos?key=&tema=: resposta crua da Shopee e da AliExpress (conferir formato e credenciais).
  */
 export async function radarProdutosRoutes(app: FastifyInstance): Promise<void> {

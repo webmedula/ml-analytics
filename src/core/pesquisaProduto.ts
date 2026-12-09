@@ -3,7 +3,7 @@ import { fontesLigadas, fotografarTema, ideiasDoTema, TemaNaFoto } from './radar
 import { lerYoutube, ProcuraNoYoutube, VideoDoYoutube, youtubeCru } from './radarYoutube';
 
 /**
- * PESQUISA DE PRODUTO NA HORA (v107).
+ * PESQUISA DE PRODUTO NA HORA (v109).
  *
  * O radar de produtos so olha os temas fixos, uma vez por semana. O Gerente dizia "so consigo pesquisar no
  * Mercado Livre" porque, para qualquer outro termo, so tinha a busca do ML. Aqui qualquer termo ("tapete
