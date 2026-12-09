@@ -13,6 +13,7 @@ import { promocoesVencendo } from '../core/promocoesAcompanhamentoConsulta';
 import { consultarOperacao } from '../core/operacao';
 import { consultaBusca, consultaConcorrencia, consultaMaisVendidos, consultaRadar, consultaTendencias } from '../core/mercado';
 import { consultarRadarDeProdutos } from '../core/radarProdutos';
+import { pesquisarProduto } from '../core/pesquisaProduto';
 
 /**
  * FERRAMENTAS DO ASSISTENTE.
@@ -275,6 +276,24 @@ export const FERRAMENTAS: DefinicaoDeFerramenta[] = [
         tema: { type: 'string', description: 'filtra por tema (ex.: pet). Vazio = todos.' },
         limite: { type: 'integer', description: 'quantas ideias (padrao 15)' },
       },
+    },
+  },
+  {
+    name: 'pesquisar_produto',
+    description:
+      'PESQUISA NA HORA (v109), para QUALQUER produto ou termo, fora dos temas fixos do radar: procura agora nas fontes oficiais ' +
+      'ligadas, todas de uma vez: Shopee (mais vendidos do termo, com preco, vendidos e nota), Mercado Livre (mais vendidos e buscas ' +
+      'em alta da categoria do termo), AliExpress (preco na origem, se ligada) e YouTube (videos do ultimo mes sobre o termo, com ' +
+      'visualizacoes). Tambem cruza as fontes e da pontos (0-100) como o radar. Use para "pesquisa X na Shopee", "X esta vendendo?", ' +
+      '"quanto custa X fora do ML?", "tem video de X?". Demora uns segundos; o mesmo termo fica guardado por 6 horas. ' +
+      'A Shopee informa vendidos acumulados (desde que o anuncio existe), nao por semana.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        termo: { type: 'string', description: 'o produto ou assunto, em portugues (ex.: "tapete higienico pet")' },
+        limite: { type: 'integer', description: 'itens por lista, 1 a 20, padrao 8' },
+      },
+      required: ['termo'],
     },
   },
   {
@@ -560,6 +579,9 @@ export async function executarFerramenta(nome: string, entrada: any): Promise<un
       const r = consultarRadarDeProdutos({ tema: entrada?.tema ? String(entrada.tema) : undefined, limite: limitar(entrada?.limite, 15, 40) });
       return { ...r, andamento: undefined, ideias: r.ideias.map((i) => ({ ...i, imagem: undefined })) };
     }
+
+    case 'pesquisar_produto':
+      return pesquisarProduto(entrada?.termo, limitar(entrada?.limite, 8, 20));
 
     case 'operacao_geral': {
       const r = consultarOperacao(limitar(entrada?.dias, 7, 90));
