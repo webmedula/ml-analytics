@@ -544,7 +544,7 @@ async function fotografarYoutube(t: TemaNaFoto, doMesmoDia: Map<string, ProcuraN
   }
 }
 
-async function fotografarTema(tema: string, doMesmoDia: Map<string, ProcuraNoYoutube> = new Map()): Promise<TemaNaFoto> {
+export async function fotografarTema(tema: string, doMesmoDia: Map<string, ProcuraNoYoutube> = new Map()): Promise<TemaNaFoto> {
   const t: TemaNaFoto = { tema, shopee: [], aliexpress: [], categoriaMl: null, mlMaisVendidos: [], mlBuscas: [], erros: [] };
   const ligadas = fontesLigadas();
   const n = config.radarProdutosPorTermo;
