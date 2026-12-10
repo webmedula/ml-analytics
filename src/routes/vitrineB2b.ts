@@ -40,6 +40,8 @@ export async function vitrineB2bRoutes(app: FastifyInstance): Promise<void> {
         anuncios: r.anuncios,
         skus: r.itens.length,
         anunciosSemSku: r.semSku,
+        skusPeloVinculoDoTiny: r.porVinculo,
+        exemplosPeloVinculo: r.itens.filter((i) => i.origem === 'vinculo').slice(0, 5).map((i) => ({ sku: i.sku, itemId: i.itemId, titulo: i.titulo, preco: i.preco })),
         skusSemFoto: r.itens.filter((i) => !i.fotos.length).length,
         exemplos: r.itens.slice(0, 5),
       };
