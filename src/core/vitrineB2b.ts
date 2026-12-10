@@ -1,5 +1,6 @@
 import { logger } from '../logger';
 import { extrairSku, getMlUserId, lerItensEmLote, mlGet } from '../ml/mlClient';
+import { obterVinculos, type VinculoTiny } from './vinculosTiny';
 
 /**
  * v68: conteudo dos anuncios para o portal de atacado (mcs-b2b).
@@ -20,6 +21,8 @@ export interface AnuncioParaVitrine {
   variacao: string | null;
   /** Preco de venda no anuncio (da variacao, quando o SKU e dela). null quando o ML nao informa. */
   preco: number | null;
+  /** v110: 'vinculo' quando o SKU e o do produto ligado ao anuncio no Tiny (o SKU do anuncio e outro ou esta vazio). */
+  origem?: 'vinculo';
 }
 
 const CAMPOS = ['id', 'title', 'status', 'category_id', 'pictures', 'attributes', 'seller_custom_field', 'variations', 'price'];
@@ -95,6 +98,74 @@ export function entradasDoAnuncio(item: any, categoria: string | null): AnuncioP
   return out;
 }
 
+type VinculoSimples = Pick<VinculoTiny, 'sku' | 'componentes'>;
+
+/**
+ * SKU do produto do Tiny quando o vinculo e de UM produto vendido de um em um. Kit (varios produtos) e
+ * pacote (2, 5, 10 unidades por venda) ficam de fora: o preco do anuncio nao e o preco de uma unidade.
+ */
+export function skuDoVinculo(v: VinculoSimples | undefined): string | null {
+  if (!v) return null;
+  const comp = v.componentes ?? [];
+  if (comp.length > 1) return null;
+  if (comp.length === 1 && Number(comp[0].quantidade) !== 1) return null;
+  return texto(comp[0]?.sku) ?? texto(v.sku);
+}
+
+/**
+ * v110: entradas pelo produto que o Tiny ligou ao anuncio (aprendido da tela de Anuncios ou dos pedidos),
+ * para o anuncio cujo SKU nao e o codigo do produto. Uma por anuncio e uma por variacao ligada. Funcao pura.
+ */
+export function entradasPorVinculo(item: any, categoria: string | null, vinculos: Record<string, VinculoSimples>): AnuncioParaVitrine[] {
+  const itemId = texto(item?.id);
+  if (!itemId) return [];
+  const fotosDoItem: Array<{ id: string | null; url: string }> = [];
+  for (const f of Array.isArray(item?.pictures) ? item.pictures : []) {
+    const url = urlDaFoto(f);
+    if (url) fotosDoItem.push({ id: texto(f?.id), url });
+  }
+  const todas = fotosDoItem.map((f) => f.url).slice(0, MAX_FOTOS);
+  const titulo = texto(item?.title) ?? '';
+  const precoDoItem = precoDe(item?.price);
+  const out: AnuncioParaVitrine[] = [];
+  const vistos = new Set<string>();
+  const guardar = (sku: string | null, fotos: string[], variacao: string | null, preco: number | null) => {
+    if (!sku || vistos.has(sku.toUpperCase())) return;
+    vistos.add(sku.toUpperCase());
+    out.push({ sku, itemId, titulo, categoria, fotos, variacao, preco, origem: 'vinculo' });
+  };
+  const variacoes: any[] = Array.isArray(item?.variations) ? item.variations : [];
+  for (const v of variacoes) {
+    const id = texto(v?.id);
+    const sku = id ? skuDoVinculo(vinculos[`${itemId}#${id}`]) : null;
+    if (!sku) continue;
+    const ids: string[] = Array.isArray(v?.picture_ids) ? v.picture_ids.map((x: unknown) => String(x)) : [];
+    const daVariacao = ids
+      .map((pid) => fotosDoItem.find((f) => f.id === pid)?.url)
+      .filter((u): u is string => !!u)
+      .slice(0, MAX_FOTOS);
+    const combinacao = (Array.isArray(v?.attribute_combinations) ? v.attribute_combinations : [])
+      .map((c: any) => {
+        const nome = texto(c?.name);
+        const valor = texto(c?.value_name);
+        return nome && valor ? `${nome}: ${valor}` : valor;
+      })
+      .filter(Boolean)
+      .join(', ');
+    guardar(sku, daVariacao.length ? daVariacao : todas, combinacao || null, precoDe(v?.price) ?? precoDoItem);
+  }
+  // Vinculo do anuncio inteiro: so vale sozinho quando nao ha variacoes (com variacoes, cada uma tem o seu produto).
+  if (!variacoes.length || !out.length) guardar(skuDoVinculo(vinculos[itemId]), todas, null, precoDoItem);
+  return out;
+}
+
+/** SKU casado direto sempre vale mais: a entrada por vinculo so preenche o SKU que nenhum anuncio tem. */
+export function juntarComVinculos(diretas: AnuncioParaVitrine[], porVinculo: AnuncioParaVitrine[]): AnuncioParaVitrine[] {
+  const base = juntarPorSku(diretas);
+  const tem = new Set(base.map((e) => e.sku.toUpperCase()));
+  return [...base, ...juntarPorSku(porVinculo.filter((e) => !tem.has(e.sku.toUpperCase())))];
+}
+
 /** Junta as entradas de varios anuncios: quando o SKU se repete, fica a que tem mais fotos. */
 export function juntarPorSku(entradas: AnuncioParaVitrine[]): AnuncioParaVitrine[] {
   const porSku = new Map<string, AnuncioParaVitrine>();
@@ -145,6 +216,8 @@ interface Resultado {
   geradoEm: string;
   anuncios: number;
   semSku: number;
+  /** v110: SKUs que so entraram pelo produto ligado ao anuncio no Tiny */
+  porVinculo: number;
   itens: AnuncioParaVitrine[];
 }
 
@@ -156,15 +229,25 @@ async function montar(): Promise<Resultado> {
   const ids = await idsAtivos(5000);
   const corpos = await lerItensEmLote(ids, CAMPOS);
   const entradas: AnuncioParaVitrine[] = [];
+  const ligadas: AnuncioParaVitrine[] = [];
+  let vinculos: Record<string, VinculoTiny> = {};
+  try {
+    vinculos = obterVinculos();
+  } catch (err) {
+    logger.warn(`[VITRINE B2B] vinculos do Tiny: ${(err as Error).message}`);
+  }
   let semSku = 0;
   for (const item of corpos) {
-    const doItem = entradasDoAnuncio(item, await caminhoDaCategoria(texto(item?.category_id)));
+    const categoria = await caminhoDaCategoria(texto(item?.category_id));
+    const doItem = entradasDoAnuncio(item, categoria);
     if (!doItem.length) semSku++;
     entradas.push(...doItem);
+    ligadas.push(...entradasPorVinculo(item, categoria, vinculos));
   }
-  const itens = juntarPorSku(entradas);
-  logger.info(`[VITRINE B2B] ${corpos.length} anuncio(s) ativos, ${itens.length} SKU(s), ${semSku} anuncio(s) sem SKU.`);
-  return { geradoEm: new Date().toISOString(), anuncios: corpos.length, semSku, itens };
+  const itens = juntarComVinculos(entradas, ligadas);
+  const porVinculo = itens.filter((i) => i.origem === 'vinculo').length;
+  logger.info(`[VITRINE B2B] ${corpos.length} anuncio(s) ativos, ${itens.length} SKU(s) (${porVinculo} pelo produto ligado no Tiny), ${semSku} anuncio(s) sem SKU.`);
+  return { geradoEm: new Date().toISOString(), anuncios: corpos.length, semSku, porVinculo, itens };
 }
 
 /** Lista por SKU, guardada por 30 minutos (a leitura completa custa dezenas de chamadas ao ML). */
