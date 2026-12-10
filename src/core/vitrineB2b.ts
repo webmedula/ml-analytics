@@ -218,6 +218,10 @@ interface Resultado {
   semSku: number;
   /** v110: SKUs que so entraram pelo produto ligado ao anuncio no Tiny */
   porVinculo: number;
+  /** v111: anuncios ativos que nao deram nenhum SKU (sem SKU no anuncio e sem produto ligado no Tiny) */
+  semSkuItens: Array<{ itemId: string; titulo: string; preco: number | null }>;
+  /** v111: anuncios cujo SKU ja era de outro anuncio (varios anuncios do mesmo produto) */
+  repetidos: number;
   itens: AnuncioParaVitrine[];
 }
 
@@ -237,17 +241,25 @@ async function montar(): Promise<Resultado> {
     logger.warn(`[VITRINE B2B] vinculos do Tiny: ${(err as Error).message}`);
   }
   let semSku = 0;
+  const semSkuItens: Resultado['semSkuItens'] = [];
+  const porItem = new Map<string, string[]>();
   for (const item of corpos) {
     const categoria = await caminhoDaCategoria(texto(item?.category_id));
     const doItem = entradasDoAnuncio(item, categoria);
     if (!doItem.length) semSku++;
     entradas.push(...doItem);
-    ligadas.push(...entradasPorVinculo(item, categoria, vinculos));
+    const doVinculo = entradasPorVinculo(item, categoria, vinculos);
+    ligadas.push(...doVinculo);
+    const id = texto(item?.id);
+    if (id && !doItem.length && !doVinculo.length) semSkuItens.push({ itemId: id, titulo: texto(item?.title) ?? '', preco: precoDe(item?.price) });
+    else if (id) porItem.set(id, [...doItem, ...doVinculo].map((e) => e.sku.toUpperCase()));
   }
   const itens = juntarComVinculos(entradas, ligadas);
+  const ficaram = new Set(itens.map((i) => i.itemId));
+  const repetidos = [...porItem.keys()].filter((id) => !ficaram.has(id)).length;
   const porVinculo = itens.filter((i) => i.origem === 'vinculo').length;
   logger.info(`[VITRINE B2B] ${corpos.length} anuncio(s) ativos, ${itens.length} SKU(s) (${porVinculo} pelo produto ligado no Tiny), ${semSku} anuncio(s) sem SKU.`);
-  return { geradoEm: new Date().toISOString(), anuncios: corpos.length, semSku, porVinculo, itens };
+  return { geradoEm: new Date().toISOString(), anuncios: corpos.length, semSku, porVinculo, semSkuItens, repetidos, itens };
 }
 
 /** Lista por SKU, guardada por 30 minutos (a leitura completa custa dezenas de chamadas ao ML). */
