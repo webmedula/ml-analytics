@@ -229,9 +229,38 @@ const VALIDADE_MS = 30 * 60 * 1000;
 let guardado: { em: number; dados: Resultado } | null = null;
 let emAndamento: Promise<Resultado> | null = null;
 
+/** Variacao sem SKU na leitura em lote: o ML so manda os atributos da variacao (onde fica o SELLER_SKU) com include_attributes=all. */
+export function precisaReler(item: any): boolean {
+  const variacoes: any[] = Array.isArray(item?.variations) ? item.variations : [];
+  return variacoes.some((v) => !skuDe(v));
+}
+
+/**
+ * v112: rele um por um os anuncios com variacao sem SKU, pedindo os atributos das variacoes. Sem isso o
+ * produto de cada cor (SKU da variacao) nao casava com o anuncio e ficava sem foto no site.
+ */
+async function completarVariacoes(corpos: any[]): Promise<number> {
+  let relidos = 0;
+  for (let i = 0; i < corpos.length; i++) {
+    const item = corpos[i];
+    if (!precisaReler(item)) continue;
+    try {
+      const completo = await mlGet<any>(`/items/${encodeURIComponent(String(item.id))}?include_attributes=all`);
+      if (Array.isArray(completo?.variations)) {
+        corpos[i] = { ...item, variations: completo.variations, pictures: Array.isArray(completo.pictures) && completo.pictures.length ? completo.pictures : item.pictures };
+        relidos++;
+      }
+    } catch (err) {
+      logger.warn(`[VITRINE B2B] variacoes de ${item.id}: ${(err as Error).message}`);
+    }
+  }
+  return relidos;
+}
+
 async function montar(): Promise<Resultado> {
   const ids = await idsAtivos(5000);
   const corpos = await lerItensEmLote(ids, CAMPOS);
+  const relidos = await completarVariacoes(corpos);
   const entradas: AnuncioParaVitrine[] = [];
   const ligadas: AnuncioParaVitrine[] = [];
   let vinculos: Record<string, VinculoTiny> = {};
@@ -258,6 +287,7 @@ async function montar(): Promise<Resultado> {
   const ficaram = new Set(itens.map((i) => i.itemId));
   const repetidos = [...porItem.keys()].filter((id) => !ficaram.has(id)).length;
   const porVinculo = itens.filter((i) => i.origem === 'vinculo').length;
+  logger.info(`[VITRINE B2B] ${relidos} anuncio(s) relidos para pegar o SKU das variacoes.`);
   logger.info(`[VITRINE B2B] ${corpos.length} anuncio(s) ativos, ${itens.length} SKU(s) (${porVinculo} pelo produto ligado no Tiny), ${semSku} anuncio(s) sem SKU.`);
   return { geradoEm: new Date().toISOString(), anuncios: corpos.length, semSku, porVinculo, semSkuItens, repetidos, itens };
 }

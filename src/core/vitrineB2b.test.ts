@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entradasDoAnuncio, entradasPorVinculo, juntarComVinculos, juntarPorSku, skuDoVinculo } from './vitrineB2b';
+import { entradasDoAnuncio, entradasPorVinculo, juntarComVinculos, juntarPorSku, precisaReler, skuDoVinculo } from './vitrineB2b';
 
 const fotos = [
   { id: 'A', secure_url: 'https://http2.mlstatic.com/a.jpg' },
@@ -107,5 +107,28 @@ describe('produto ligado ao anuncio no Tiny (v110)', () => {
       ],
     );
     expect(r.map((e) => [e.sku, e.itemId, e.preco])).toEqual([['A1', 'MLB1', 10], ['B2', 'MLB2', 20]]);
+  });
+});
+
+describe('variacoes sem SKU na leitura em lote (v112)', () => {
+  it('rele so quando alguma variacao veio sem SKU', () => {
+    expect(precisaReler({ id: 'MLB1' })).toBe(false);
+    expect(precisaReler({ id: 'MLB1', variations: [{ id: 1, attributes: [{ id: 'SELLER_SKU', value_name: 'A-B' }] }] })).toBe(false);
+    expect(precisaReler({ id: 'MLB1', variations: [{ id: 1, picture_ids: ['A'] }] })).toBe(true);
+  });
+
+  it('com os atributos da variacao, cada cor vira um SKU com as fotos dela', () => {
+    const item = {
+      id: 'MLB5', title: 'Abracadeira Nylon 2,5x100', price: 10, pictures: fotos,
+      variations: [
+        { id: 1, picture_ids: ['A'], attribute_combinations: [{ name: 'Cor', value_name: 'Branco' }], attributes: [{ id: 'SELLER_SKU', value_name: 'MCS-ABR2,5X100B' }] },
+        { id: 2, picture_ids: ['B'], attribute_combinations: [{ name: 'Cor', value_name: 'Preto' }], attributes: [{ id: 'SELLER_SKU', value_name: 'MCS-ABR2,5X100P' }] },
+      ],
+    };
+    const r = entradasDoAnuncio(item, null);
+    expect(r.map((e) => [e.sku, e.variacao, e.fotos.length])).toEqual([
+      ['MCS-ABR2,5X100B', 'Cor: Branco', 1],
+      ['MCS-ABR2,5X100P', 'Cor: Preto', 1],
+    ]);
   });
 });
