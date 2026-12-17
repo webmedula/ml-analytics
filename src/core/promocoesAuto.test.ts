@@ -50,7 +50,7 @@ describe('motivoParaPular', () => {
 
 describe('escolherAdesoes', () => {
   it('uma proposta por anuncio, a de maior ganho', () => {
-    const { escolhas } = escolherAdesoes([linha({ diferencaPorVenda: 3 }), linha({ diferencaPorVenda: 12.38, tipo: 'SMART_LIGHTNING' }), linha({ itemId: 'MLB2', diferencaPorVenda: 1 })], regras);
+    const { escolhas } = escolherAdesoes([linha({ diferencaPorVenda: 3 }), linha({ diferencaPorVenda: 12.38, tipo: 'SELLER_CAMPAIGN' }), linha({ itemId: 'MLB2', diferencaPorVenda: 1 })], regras);
     expect(escolhas.map((e) => [e.linha.itemId, e.linha.diferencaPorVenda])).toEqual([['MLB1', 12.38], ['MLB2', 1]]);
     expect(escolhas[0].motivo).toBe('rende R$ 12,38 a mais por venda');
   });
@@ -65,6 +65,31 @@ describe('escolherAdesoes', () => {
   it('nao insiste no que o ML recusou ha pouco', () => {
     const l = linha({ promocaoId: 'P-X' });
     expect(escolherAdesoes([l], regras, new Set(['MLB1|SMART|P-X'])).escolhas).toHaveLength(0);
+  });
+});
+
+describe('v113: relampago em paralelo', () => {
+  // Caso real (print de 2026-12-17): Caixa de Lanterna com Full ativa, 3% programada e relampago na fila.
+  it('entra sempre, alem da escolha normal, mesmo reduzindo e sem custo', () => {
+    const { escolhas } = escolherAdesoes([linha({ diferencaPorVenda: 3 }), linha({ tipo: 'SMART_LIGHTNING', diferencaPorVenda: -14, lucroPorVenda: null })], regras);
+    expect(escolhas.map((e) => e.linha.tipo)).toEqual(['SMART_LIGHTNING', 'SMART']);
+    expect(escolhas[0].motivo).toMatch(/relampago: entra sempre/);
+  });
+  it('nao e barrada por programada; relampago programada nao barra as outras', () => {
+    const a = escolherAdesoes([linha({ situacao: 'programada' }), linha({ diferencaPorVenda: 4 }), linha({ tipo: 'LIGHTNING', diferencaPorVenda: -5 })], regras);
+    expect(a.escolhas.map((e) => e.linha.tipo)).toEqual(['LIGHTNING']);
+    expect(a.pulados).toEqual({ 'ja tem promocao programada': 1 });
+    const b = escolherAdesoes([linha({ tipo: 'SMART_LIGHTNING', situacao: 'programada' }), linha({ diferencaPorVenda: 4 })], regras);
+    expect(b.escolhas.map((e) => e.linha.tipo)).toEqual(['SMART']);
+  });
+  it('nunca com prejuizo, chave desligada ou recusa recente', () => {
+    expect(escolherAdesoes([linha({ tipo: 'LIGHTNING', daPrejuizo: true })], regras).pulados).toEqual({ 'relampago: da prejuizo': 1 });
+    expect(escolherAdesoes([linha({ tipo: 'LIGHTNING' })], { ...regras, relampago: false }).escolhas).toHaveLength(0);
+    expect(escolherAdesoes([linha({ tipo: 'LIGHTNING', promocaoId: 'P-Z' })], regras, new Set(['MLB1|LIGHTNING|P-Z'])).escolhas).toHaveLength(0);
+  });
+  it('vem primeiro na lista, para o teto por rodada nao corta-la', () => {
+    const { escolhas } = escolherAdesoes([linha({ itemId: 'MLB9', diferencaPorVenda: 50 }), linha({ tipo: 'LIGHTNING', diferencaPorVenda: -2 })], regras);
+    expect(escolhas[0].linha.tipo).toBe('LIGHTNING');
   });
 });
 
@@ -116,7 +141,7 @@ describe('v88: anuncio sem promocao ativa', () => {
     { ...base, tipo: 'SELLER_CAMPAIGN', promocaoId: 'C-NOV', precoProposto: 180.49, voceRecebe: 136.58, diferencaPorVenda: -3.42, fim: '2026-12-09T23:59:59' },
     { ...base, tipo: 'DEAL', promocaoId: 'P-LIQ', precoProposto: 180.49, voceRecebe: 136.58, diferencaPorVenda: -3.42, fim: '2026-12-13T23:59:59' },
   ] as any[];
-  const r = { ...REGRAS_PADRAO, ligado: true, semPromocao: true };
+  const r = { ...REGRAS_PADRAO, ligado: true, semPromocao: true, relampago: false };
 
   it('desligado: nao entra (reduz o que recebe)', () => {
     expect(escolherAdesoes(L, { ...r, semPromocao: false }).escolhas).toHaveLength(0);
@@ -131,7 +156,7 @@ describe('v88: anuncio sem promocao ativa', () => {
     expect(escolherAdesoes(comAtiva as any, r).escolhas).toHaveLength(0);
   });
   it('respeita desconto maximo e lucro minimo', () => {
-    expect(escolherAdesoes(L, { ...r, descontoMaxPct: 3 }).pulados).toEqual({ 'sem promocao: desconto acima do maximo': 1 });
+    expect(escolherAdesoes(L, { ...r, descontoMaxPct: 3 }).pulados).toEqual({ 'sem promocao: desconto acima do maximo': 1, 'relampago desligada nas regras': 2 });
     const comCusto = L.map((l) => ({ ...l, lucroPorVenda: 10 }));
     expect(escolherAdesoes(comCusto, r).escolhas).toHaveLength(0);
     expect(escolherAdesoes(L.map((l) => ({ ...l, daPrejuizo: true })), r).escolhas).toHaveLength(0);

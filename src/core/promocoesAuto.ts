@@ -29,6 +29,11 @@ import { bancoDisponivel, unidadesDoAnuncioNoPeriodo } from '../db/banco';
  *    desde que o lucro por venda fique em pelo menos `margemMinimaPct` do preco. So com custo no Tiny.
  *  - nunca: proposta que da prejuizo, que nao muda nada (preco acima do de hoje), tipo que o sistema
  *    nao sabe aderir, anuncio pausado, anuncio que ja tem promocao programada.
+ *  - v113: RELAMPAGO corre em paralelo com as outras promocoes e entra SEMPRE que houver (pedido do
+ *    vendedor, 2026-12-17), com a chave `relampago` ligada: nao pede ganho minimo nem margem, nao e
+ *    barrada por programada e nao tira o lugar da escolha normal do anuncio. So nunca entra com
+ *    prejuizo, anuncio pausado, tipo desconhecido ou recusa recente do ML. Relampago programada
+ *    tambem nao barra mais as outras propostas do anuncio.
  */
 
 export interface RegrasAuto {
@@ -101,6 +106,18 @@ export function motivoParaPular(l: Linha, r: RegrasAuto): string | null {
   return l.diferencaPorVenda > 0 ? 'ganho abaixo do minimo' : 'reduz o que voce recebe';
 }
 
+/** v113: por que uma relampago NAO pode ser aderida, ou null. Sem ganho minimo nem margem. PURA. */
+export function motivoParaPularRelampago(l: Linha, r: RegrasAuto): string | null {
+  if (l.situacao !== 'proposta') return 'nao e proposta';
+  if (!r.relampago) return 'relampago desligada nas regras';
+  if (l.semEfeito) return 'preco acima do de hoje (nao muda nada)';
+  if (!MODO_DO_TIPO[l.tipo]) return 'tipo que o sistema nao sabe aderir';
+  if (l.statusAnuncio && l.statusAnuncio !== 'active') return 'anuncio nao esta ativo';
+  if (l.precoProposto == null) return 'sem conta do quanto recebe';
+  if (l.daPrejuizo === true) return 'relampago: da prejuizo';
+  return null;
+}
+
 /** v88: desconto da proposta sobre o preco de hoje, em %. */
 const descontoPct = (l: Linha): number | null =>
   l.precoAtual && l.precoProposto != null ? (1 - l.precoProposto / l.precoAtual) * 100 : null;
@@ -127,9 +144,16 @@ function motivoParaAderir(l: Linha): string {
   return `reduz ${brl(Math.abs(d))} por venda, mas o lucro segura${margem}`;
 }
 
+function motivoDaRelampago(l: Linha): string {
+  const d = l.diferencaPorVenda;
+  const conta = d == null ? '' : d >= 0 ? `, rende ${brl(d)} a mais por venda` : `, recebe ${brl(Math.abs(d))} a menos por venda nessas horas`;
+  return `relampago: entra sempre, em paralelo com as outras promocoes${conta}`;
+}
+
 /**
  * Escolhe o que aderir. PURA. Uma proposta por anuncio (a de maior ganho por venda): o ML aplica o
  * menor preco entre as promocoes, entao entrar em duas so faria valer a pior para o vendedor.
+ * Excecao (v113): as relampago do anuncio entram todas, alem dessa (ver motivoParaPularRelampago).
  * `evitar`: chaves que o ML recusou ha pouco (nao insiste toda rodada).
  */
 export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<string> = new Set()): Avaliacao {
@@ -141,7 +165,15 @@ export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<stri
   const escolhas: Escolha[] = [];
   const pulados: Record<string, number> = {};
   const pular = (m: string) => (pulados[m] = (pulados[m] ?? 0) + 1);
-  for (const ls of porItem.values()) {
+  for (const todas of porItem.values()) {
+    // v113: relampago corre em paralelo: entra sempre (regra propria) e sai da conta das outras.
+    for (const l of todas) {
+      if (l.situacao !== 'proposta' || !ehRelampago(l.tipo)) continue;
+      const m = evitar.has(chaveDaPromocao(l.itemId, l)) ? 'o ML recusou ha pouco' : motivoParaPularRelampago(l, r);
+      if (m) pular(m);
+      else escolhas.push({ linha: l, motivo: motivoDaRelampago(l) });
+    }
+    const ls = todas.filter((l) => !ehRelampago(l.tipo));
     const propostas = ls.filter((l) => l.situacao === 'proposta');
     if (!propostas.length) continue;
     if (ls.some((l) => l.situacao === 'programada')) {
@@ -180,7 +212,9 @@ export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<stri
     boas.sort((a, b) => (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity) || (b.lucroPorVenda ?? -Infinity) - (a.lucroPorVenda ?? -Infinity));
     escolhas.push({ linha: boas[0], motivo: motivoParaAderir(boas[0]) });
   }
-  escolhas.sort((a, b) => (b.linha.diferencaPorVenda ?? 0) - (a.linha.diferencaPorVenda ?? 0));
+  // relampago primeiro (entra sempre, e o teto por rodada nao deve corta-la); depois o maior ganho
+  const rel = (e: Escolha) => (ehRelampago(e.linha.tipo) ? 0 : 1);
+  escolhas.sort((a, b) => rel(a) - rel(b) || (b.linha.diferencaPorVenda ?? 0) - (a.linha.diferencaPorVenda ?? 0));
   return { escolhas, pulados };
 }
 
