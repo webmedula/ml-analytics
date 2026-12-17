@@ -5,6 +5,7 @@ import { logger } from '../logger';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 import { comLucro, getFichas, lucroDaPromocao, type Fichas, type LucroDaPromocao } from './lucro';
 import { getFreteGratis, getItemsAttributes, getSaleFee } from '../ml/mlClient';
+import { estimadorDoBanco, type Estimador } from './vendasPorPreco';
 import { freteNoEnvioDoComprador } from './freteVendedor';
 import { aoTerminarVarredura, chaveDaPromocao, getPromocoes, type LinhaPromocao } from './promocoes';
 import { AdesaoBloqueada, aderir, MODO_DO_TIPO, sairDaPromocao, simularAdesao } from './promocoesAdesao';
@@ -67,6 +68,8 @@ export interface RegrasAuto {
   descontoMaxPct: number;
   /** v114: sair da promocao ativa quando ele ja esta numa que paga mais (ver escolherSaidas) */
   sairDaAnterior: boolean;
+  /** v116: comparar pelo lucro POR DIA (lucro por venda x vendas por dia no preco, pelo historico) */
+  lucroPorDia: boolean;
 }
 
 export const REGRAS_PADRAO: RegrasAuto = {
@@ -80,9 +83,38 @@ export const REGRAS_PADRAO: RegrasAuto = {
   semPromocao: true,
   descontoMaxPct: 15,
   sairDaAnterior: true,
+  lucroPorDia: true,
 };
 
-export type Linha = LinhaPromocao & Partial<LucroDaPromocao>;
+export type Linha = LinhaPromocao &
+  Partial<LucroDaPromocao> & {
+    /** v116: vendas por dia estimadas no preco desta linha (historico) e no preco de hoje */
+    vendasDia?: number | null;
+    vendasDiaHoje?: number | null;
+    /** v116: lucro por venda x vendas por dia (so com custo no Tiny e historico no preco) */
+    lucroDia?: number | null;
+    lucroDiaHoje?: number | null;
+  };
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/** v116: recalcula o lucro por dia a partir do lucro por venda e das vendas por dia. PURA. */
+export function comLucroDia(l: Linha): Linha {
+  const lucroDia = l.lucroPorVenda != null && l.vendasDia != null ? r2(l.lucroPorVenda * l.vendasDia) : null;
+  const lucroDiaHoje = l.lucroHoje != null && l.vendasDiaHoje != null ? r2(l.lucroHoje * l.vendasDiaHoje) : null;
+  return { ...l, lucroDia, lucroDiaHoje };
+}
+
+/** v116: poe em cada linha as vendas por dia no preco dela e no de hoje, e o lucro por dia. PURA. */
+export function comVendasPorDia(linhas: Linha[], estimar: Estimador): Linha[] {
+  return linhas.map((l) =>
+    comLucroDia({
+      ...l,
+      vendasDia: estimar(l.itemId, l.precoProposto)?.porDia ?? null,
+      vendasDiaHoje: estimar(l.itemId, l.precoAtual)?.porDia ?? null,
+    }),
+  );
+}
 
 const brl = (v: number) => 'R$ ' + v.toFixed(2).replace('.', ',');
 const ehRelampago = (tipo: string) => /LIGHTNING|DOD/.test(tipo);
@@ -175,13 +207,69 @@ export function melhorPrimeiro(a: Linha, b: Linha): number {
   );
 }
 
+/**
+ * v116: ordem da regra. Com `lucroPorDia` e as duas linhas com lucro por dia conhecido, vale o lucro
+ * POR DIA; senao, o de sempre (melhorPrimeiro, lucro por venda). PURA.
+ */
+export function ordemDaRegra(r: RegrasAuto): (a: Linha, b: Linha) => number {
+  return (a, b) => (r.lucroPorDia && a.lucroDia != null && b.lucroDia != null ? b.lucroDia - a.lucroDia : 0) || melhorPrimeiro(a, b);
+}
+
+/** v116: `g` (que o anuncio ja tem) rende pelo menos o mesmo que `c`? Lucro por dia quando der. PURA. */
+export function rendeOMesmoOuMais(g: Linha, c: Linha, r: RegrasAuto): boolean {
+  if (r.lucroPorDia && g.lucroDia != null && c.lucroDia != null) return g.lucroDia >= c.lucroDia - 0.005;
+  const vg = valorDaVenda(g);
+  const v = valorDaVenda(c);
+  return vg == null || v == null || vg >= v - 0.005;
+}
+
+/**
+ * v116: `c` passaria na frente de `g` enquanto as duas valem? O ML aplica o menor preco e, no
+ * empate, fica com a que ja estava. Se `c` custa o mesmo ou mais, `g` continua valendo e entrar em
+ * `c` nao tira nada dela (so vale nos dias em que `g` nao vale). PURA.
+ */
+export function passaNaFrente(c: Linha, g: Linha): boolean {
+  if (c.precoProposto == null || g.precoProposto == null) return true;
+  return c.precoProposto < g.precoProposto - 0.005;
+}
+
+const fimMs = (l: { fim: string | null }) => Date.parse(paraIso(l.fim) ?? '');
+
+/**
+ * v116: proposta com preco ACIMA do de hoje nao muda nada enquanto a ativa vale, mas pode segurar o
+ * preco DEPOIS que ela acaba (caso do sensor TPMS, 2026-12-17: a Natal a R$ 34,91 acaba em 24/dez e
+ * sem a DEZEMBRO a R$ 36,99 o preco pularia para R$ 74,95). true quando toda ativa que se encontra
+ * com ela acaba antes dela. PURA.
+ */
+export function seguraDepoisDaAtual(l: Linha, ativas: Linha[]): boolean {
+  if (!l.semEfeito || !ativas.length) return false;
+  const fl = fimMs(l);
+  const encontram = ativas.filter((a) => sobrepoe(a, l));
+  if (!encontram.length) return false;
+  return encontram.every((a) => {
+    const fa = fimMs(a);
+    return Number.isFinite(fa) && (!Number.isFinite(fl) || fa < fl);
+  });
+}
+
+/** v116: a linha vista como "valendo depois da ativa": conta contra hoje, sem o semEfeito. PURA. */
+export function comoDepoisDaAtual(l: Linha): Linha {
+  return comLucroDia({
+    ...l,
+    semEfeito: false,
+    diferencaPorVenda: l.voceRecebe != null && l.voceRecebeHoje != null ? r2(l.voceRecebe - l.voceRecebeHoje) : null,
+  });
+}
+
 /** Qual regra deixou a proposta entrar (para refazer a conta no preco exato do ML com a mesma regra). */
-export type Caminho = 'ganho' | 'semPromocao' | 'relampago';
+export type Caminho = 'ganho' | 'semPromocao' | 'relampago' | 'lucroDia';
 
 export interface Escolha {
   linha: Linha;
   motivo: string;
   caminho?: Caminho;
+  /** v116: entrou para valer depois que a ativa acaba (preco acima do de hoje) */
+  depoisDaAtual?: boolean;
 }
 
 /** v115: o que a regra decidiu para cada proposta (a previa do painel). */
@@ -208,6 +296,19 @@ export interface Avaliacao {
 export function regraDaProposta(l: Linha, r: RegrasAuto, semPromocaoNoPeriodo: boolean): { caminho: Caminho; motivo: string } | { pular: string } {
   const m = motivoParaPular(l, r);
   if (!m) return { caminho: 'ganho', motivo: motivoParaAderir(l) };
+  // v116: reduz o que recebe por venda, mas vende tanto mais nesse preco que o lucro POR DIA sobe.
+  // So com custo no Tiny (lucro de verdade), historico nos dois precos e lucro acima da margem minima.
+  if (r.lucroPorDia && /reduz|ganho abaixo|margem minima/.test(m) && l.lucroDia != null && l.lucroDiaHoje != null && l.lucroPorVenda != null && l.precoProposto) {
+    const margem = (l.lucroPorVenda / l.precoProposto) * 100;
+    const ganhoDia = l.lucroDia - l.lucroDiaHoje;
+    if (l.lucroPorVenda > 0 && margem >= r.margemMinimaPct && ganhoDia >= r.ganhoMinimo) {
+      const un = (v: number | null | undefined) => (v ?? 0).toFixed(1).replace('.', ',');
+      return {
+        caminho: 'lucroDia',
+        motivo: `lucra ${brl(ganhoDia)} a mais por dia: vende ~${un(l.vendasDia)}/dia a ${brl(l.precoProposto)} contra ~${un(l.vendasDiaHoje)}/dia hoje (lucro ${brl(l.lucroPorVenda)} por venda, ${margem.toFixed(0)}% do preco)`,
+      };
+    }
+  }
   if (semPromocaoNoPeriodo && /reduz|ganho abaixo|margem minima|custo cadastrado/.test(m)) {
     const s = motivoParaPularSemPromocao(l, r);
     if (!s) {
@@ -262,27 +363,32 @@ export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<stri
     /** o que o anuncio ja tem (ou acabou de ganhar nesta rodada), com as datas */
     const garantidas: Linha[] = ls.filter((l) => l.situacao === 'ativa' || l.situacao === 'programada');
 
-    const candidatas: Array<{ l: Linha; caminho: Caminho; motivo: string }> = [];
+    const candidatas: Array<{ l: Linha; caminho: Caminho; motivo: string; depoisDaAtual: boolean }> = [];
     const fora: Array<{ l: Linha; motivo: string }> = [];
-    for (const l of propostas) {
-      if (evitar.has(chaveDaPromocao(l.itemId, l))) {
-        fora.push({ l, motivo: 'o ML recusou ha pouco' });
+    for (const l0 of propostas) {
+      if (evitar.has(chaveDaPromocao(l0.itemId, l0))) {
+        fora.push({ l: l0, motivo: 'o ML recusou ha pouco' });
         continue;
       }
-      const semPromocaoNoPeriodo = !ativas.some((a) => sobrepoe(a, l));
+      const depois = seguraDepoisDaAtual(l0, ativas);
+      const l = depois ? comoDepoisDaAtual(l0) : l0;
+      const semPromocaoNoPeriodo = depois || !ativas.some((a) => sobrepoe(a, l));
       const x = regraDaProposta(l, r, semPromocaoNoPeriodo);
-      if ('pular' in x) fora.push({ l, motivo: x.pular });
-      else candidatas.push({ l, ...x });
+      if ('pular' in x) fora.push({ l: l0, motivo: x.pular });
+      else {
+        const fimAtiva = Math.max(...ativas.filter((a) => sobrepoe(a, l0)).map(fimMs));
+        const dd = Number.isFinite(fimAtiva) ? diaBrasilia(fimAtiva) : null;
+        const quando = depois && dd ? `segura o preco depois que a atual acaba (${dd.slice(8, 10)}/${dd.slice(5, 7)}); ` : '';
+        candidatas.push({ l, caminho: x.caminho, motivo: quando + x.motivo, depoisDaAtual: depois });
+      }
     }
-    candidatas.sort((a, b) => melhorPrimeiro(a.l, b.l));
+    const ordem = ordemDaRegra(r);
+    candidatas.sort((a, b) => ordem(a.l, b.l));
     let entrouAlguma = false;
     for (const c of candidatas) {
-      const v = valorDaVenda(c.l);
-      const barra = garantidas.find((g) => {
-        if (!sobrepoe(g, c.l)) return false;
-        const vg = valorDaVenda(g);
-        return vg == null || v == null || vg >= v - 0.005;
-      });
+      // barra: uma que o anuncio ja tem nas mesmas datas e rende o mesmo ou mais. A que so vale depois da
+      // ativa (v116) so e barrada por quem ela tiraria do lugar (preco menor), nao pela ativa mais barata.
+      const barra = garantidas.find((g) => sobrepoe(g, c.l) && (!c.depoisDaAtual || passaNaFrente(c.l, g)) && rendeOMesmoOuMais(g, c.l, r));
       if (barra) {
         const vg = valorDaVenda(barra);
         const motivo =
@@ -292,7 +398,7 @@ export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<stri
         fora.push({ l: c.l, motivo });
         continue;
       }
-      escolhas.push({ linha: c.l, motivo: c.motivo, caminho: c.caminho });
+      escolhas.push({ linha: c.l, motivo: c.motivo, caminho: c.caminho, depoisDaAtual: c.depoisDaAtual });
       porProposta.push({ linha: c.l, entra: true, motivo: c.motivo });
       garantidas.push(c.l);
       entrouAlguma = true;
@@ -300,7 +406,7 @@ export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<stri
     for (const f of fora) porProposta.push({ linha: f.l, entra: false, motivo: f.motivo });
     if (!entrouAlguma) {
       // o motivo da proposta "mais perto" de passar: a de maior lucro
-      const melhor = [...fora].sort((a, b) => melhorPrimeiro(a.l, b.l))[0];
+      const melhor = [...fora].sort((a, b) => ordem(a.l, b.l))[0];
       if (melhor) pular(melhor.motivo);
     }
   }
@@ -337,10 +443,11 @@ export function escolherSaidas(linhas: Linha[], r: RegrasAuto, agoraMs: number, 
       if (Number.isFinite(ini) && ini > agoraMs) return false; // ainda nao comecou
       const fim = ms(l.fim);
       if (Number.isFinite(fim) && (fim < agoraMs || !Number.isFinite(fimAtiva) || fim < fimAtiva)) return false; // acabaria antes
+      if (r.lucroPorDia && l.lucroDia != null && ativa.lucroDia != null) return l.lucroDia - ativa.lucroDia >= r.ganhoMinimo;
       return l.voceRecebe - ativa.voceRecebe! >= r.ganhoMinimo;
     });
     if (!melhores.length) continue;
-    melhores.sort((a, b) => b.voceRecebe! - a.voceRecebe!);
+    melhores.sort((a, b) => ordemDaRegra(r)(a, b) || b.voceRecebe! - a.voceRecebe!);
     const m = melhores[0];
     saidas.push({
       linha: ativa,
@@ -368,6 +475,7 @@ export function validarRegras(entrada: any, atual: RegrasAuto = REGRAS_PADRAO): 
     semPromocao: true, // v115: sempre ligado
     descontoMaxPct: n(e.descontoMaxPct, atual.descontoMaxPct ?? 15, 1, 90),
     sairDaAnterior: typeof e.sairDaAnterior === 'boolean' ? e.sairDaAnterior : atual.sairDaAnterior ?? true,
+    lucroPorDia: typeof e.lucroPorDia === 'boolean' ? e.lucroPorDia : atual.lucroPorDia ?? true,
   };
 }
 
@@ -621,7 +729,6 @@ export function recusadasRecentes(rodadas: RodadaAuto[], agoraMs: number, horas 
 
 // ------------------------------------------------------------------ conta no preco exato do ML
 
-const r2 = (v: number) => Math.round(v * 100) / 100;
 
 /**
  * v115: refaz o "voce recebe", o ganho contra hoje e o lucro de uma proposta num outro preco (o que o
@@ -660,13 +767,13 @@ async function refazerContaNoMl(l: Linha, preco: number): Promise<Linha | null> 
  * v115: a proposta refeita no preco do ML ainda passa na regra pela qual foi escolhida, e nenhuma
  * promocao que o anuncio ja tem nas mesmas datas paga mais? Devolve o motivo de ficar de fora, ou null. PURA.
  */
-export function motivoNoPrecoDoMl(l: Linha, caminho: Caminho | undefined, r: RegrasAuto, linhasDoAnuncio: Linha[]): string | null {
-  if (caminho === 'relampago') return motivoParaPularRelampago(l, r);
-  const x = regraDaProposta(l, r, caminho === 'semPromocao');
+export function motivoNoPrecoDoMl(l0: Linha, caminho: Caminho | undefined, r: RegrasAuto, linhasDoAnuncio: Linha[], depoisDaAtual = false): string | null {
+  if (caminho === 'relampago') return motivoParaPularRelampago(l0, r);
+  const l = depoisDaAtual ? comoDepoisDaAtual(l0) : comLucroDia(l0);
+  const x = regraDaProposta(l, r, caminho === 'semPromocao' || depoisDaAtual);
   if ('pular' in x) return x.pular;
-  const v = valorDaVenda(l);
   const melhor = linhasDoAnuncio.find(
-    (g) => (g.situacao === 'ativa' || g.situacao === 'programada') && !ehRelampago(g.tipo) && sobrepoe(g, l) && (valorDaVenda(g) == null || v == null || valorDaVenda(g)! >= v - 0.005),
+    (g) => (g.situacao === 'ativa' || g.situacao === 'programada') && !ehRelampago(g.tipo) && sobrepoe(g, l) && (!depoisDaAtual || passaNaFrente(l, g)) && rendeOMesmoOuMais(g, l, r),
   );
   return melhor ? `o anuncio ja tem uma opcao melhor nas mesmas datas (${melhor.nome || melhor.rotulo})` : null;
 }
@@ -684,6 +791,9 @@ export interface PropostaNaPrevia {
   voceRecebe: number | null;
   diferencaPorVenda: number | null;
   lucroPorVenda: number | null;
+  /** v116: vendas por dia estimadas nesse preco e lucro por dia */
+  vendasDia: number | null;
+  lucroDia: number | null;
   /** entra | fora | ja tem (ativa ou programada) */
   decisao: 'entra' | 'fora' | 'ja tem';
   motivo: string | null;
@@ -718,6 +828,7 @@ export function montarPrevia(linhas: Linha[], r: RegrasAuto, evitar: Set<string>
         return {
           tipo: l.tipo, rotulo: l.rotulo, nome: l.nome, situacao: l.situacao, inicio: l.inicio, fim: l.fim,
           precoProposto: l.precoProposto, voceRecebe: l.voceRecebe, diferencaPorVenda: l.diferencaPorVenda, lucroPorVenda: l.lucroPorVenda ?? null,
+          vendasDia: l.vendasDia ?? null, lucroDia: l.lucroDia ?? null,
           decisao: ja ? 'ja tem' : d?.entra ? 'entra' : 'fora',
           motivo: ja ? null : d?.motivo ?? motivoParaPular(l, r) ?? 'fora da regra',
         } as PropostaNaPrevia;
@@ -736,11 +847,21 @@ export function montarPrevia(linhas: Linha[], r: RegrasAuto, evitar: Set<string>
   return out;
 }
 
+/** v116: estimador do historico; se o banco falhar, segue sem (lucro por venda). */
+function estadorOuNada(): Estimador {
+  try {
+    return estimadorDoBanco();
+  } catch (err: any) {
+    logger.warn('[PROMO-AUTO] Sem historico de vendas para o lucro por dia:', err?.message || err);
+    return () => null;
+  }
+}
+
 export function previaAuto() {
   const estado = lerEstado();
   const cache = getPromocoes();
   if (!cache) return { varreduraEm: null, anuncios: [] as AnuncioNaPrevia[], aviso: 'Ainda nao ha varredura de promocoes.' };
-  const anuncios = montarPrevia(comLucro(cache.itens, getFichas()), estado.regras, recusadasRecentes(estado.rodadas, Date.now()));
+  const anuncios = montarPrevia(comVendasPorDia(comLucro(cache.itens, getFichas()), estado.regras.lucroPorDia ? estadorOuNada() : () => null), estado.regras, recusadasRecentes(estado.rodadas, Date.now()));
   return { varreduraEm: cache.atualizadoEm, anuncios, aviso: null };
 }
 
@@ -781,7 +902,7 @@ async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | n
   if (!getMlAuthStatus().authenticated) return parar('O Mercado Livre está desconectado. Conecte de novo e rode outra vez.');
   naoRodou = null;
 
-  const linhas: Linha[] = comLucro(cache.itens, getFichas());
+  const linhas: Linha[] = comVendasPorDia(comLucro(cache.itens, getFichas()), r.lucroPorDia ? estadorOuNada() : () => null);
   const { escolhas, pulados } = escolherAdesoes(linhas, r, recusadasRecentes(estado.rodadas, Date.now()));
   const rodada: RodadaAuto = { quando: new Date().toISOString(), simular: r.simular, ligado: r.ligado, gatilho, decisoes: [], pulados, aviso: null };
   if (r.ligado && !config.promocoesEnabled) {
@@ -793,7 +914,7 @@ async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | n
 
   const simuladasAgora: Array<{ d: DecisaoAuto; l: Linha }> = [];
   // A simulacao anota tudo (sem teto: nada e escrito no ML); a adesao de verdade respeita o teto.
-  for (const [i, { linha: l, motivo, caminho }] of escolhas.entries()) {
+  for (const [i, { linha: l, motivo, caminho, depoisDaAtual }] of escolhas.entries()) {
     if (!r.simular && i >= r.maxPorRodada) break;
     const d: DecisaoAuto = {
       itemId: l.itemId,
@@ -833,7 +954,7 @@ async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | n
           d.detalhe = `o preco no ML e ${brl(sim.precoFinal)} (a varredura tinha ${brl(l.precoProposto)}) e o ML nao deu a tarifa ou o frete nele; fica para a proxima`;
           continue;
         }
-        const m = motivoNoPrecoDoMl(refeita, caminho, r, linhas.filter((x) => x.itemId === l.itemId));
+        const m = motivoNoPrecoDoMl(refeita, caminho, r, linhas.filter((x) => x.itemId === l.itemId), depoisDaAtual);
         d.precoProposto = refeita.precoProposto;
         d.diferencaPorVenda = refeita.diferencaPorVenda;
         d.lucroPorVenda = refeita.lucroPorVenda ?? null;
