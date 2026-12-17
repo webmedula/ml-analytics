@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config';
 import { logger } from '../logger';
-import { getItemBasico, getItemPromotionsRaw, getSalePriceRaw, joinPromotion, MlApiError, parsePrecoDeVenda } from '../ml/mlClient';
-import { getPromocoes, marcarAderida, normalizarPromocao, PromocaoAtiva, type LinhaPromocao } from './promocoes';
+import { getItemBasico, getItemPromotionsRaw, getSalePriceRaw, joinPromotion, leavePromotion, MlApiError, parsePrecoDeVenda } from '../ml/mlClient';
+import { getPromocoes, marcarAderida, marcarSaida, normalizarPromocao, PromocaoAtiva, type LinhaPromocao } from './promocoes';
 import { diaBrasilia, paraIso } from './promocoesAcompanhamento';
 import { bancoDisponivel, unidadesDoAnuncioNoPeriodo } from '../db/banco';
 
@@ -368,6 +368,24 @@ export async function aderir(token: string, origem: 'painel' | 'automatico' = 'p
     gravar(r);
     logger.warn(`[PROMOCAO] ML recusou a adesao de ${sim.itemId}: ${r.erro}`);
     return r;
+  }
+}
+
+/**
+ * v114: tira o anuncio de UMA promocao em que ele esta (a anterior, quando ja entrou numa que paga
+ * mais). Mesma trava PROMOCOES_ENABLED da adesao. Devolve null se deu certo, ou o erro do ML.
+ */
+export async function sairDaPromocao(itemId: string, p: { tipo: string; promocaoId: string | null; ofertaId: string | null }): Promise<string | null> {
+  if (!config.promocoesEnabled) throw new AdesaoBloqueada('Saida desligada. Ligue PROMOCOES_ENABLED=true no servico.');
+  try {
+    const resposta = await leavePromotion(itemId, p);
+    marcarSaida(itemId, p.tipo, p.promocaoId, p.ofertaId);
+    logger.info(`[PROMOCAO] Saiu de ${itemId} ${p.tipo} ${p.promocaoId ?? ''} ${p.ofertaId ?? ''}: ${JSON.stringify(resposta ?? null)}`);
+    return null;
+  } catch (err: any) {
+    const erro = err instanceof MlApiError ? `${err.status}: ${err.message}${err.causas.length ? ' — ' + err.causas.join('; ') : ''}` : String(err?.message || err);
+    logger.warn(`[PROMOCAO] ML recusou a saida de ${itemId} ${p.tipo} ${p.promocaoId ?? ''}: ${erro}`);
+    return erro;
   }
 }
 

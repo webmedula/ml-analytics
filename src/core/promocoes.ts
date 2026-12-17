@@ -424,6 +424,16 @@ export function marcarAderida(itemId: string, tipo: string, promocaoId: string |
   persist({ ...r, itens: ordenarLinhas(r.itens) });
 }
 
+/** v114: depois de sair de uma promocao pela API, o cache para de mostra-la como ativa. */
+export function marcarSaida(itemId: string, tipo: string, promocaoId: string | null, ofertaId: string | null): void {
+  const r = getPromocoes();
+  if (!r) return;
+  const l = r.itens.find((x) => x.itemId === itemId && x.tipo === tipo && (promocaoId ? x.promocaoId === promocaoId : ofertaId ? x.ofertaId === ofertaId : true) && participa(x.situacao));
+  if (!l) return;
+  l.situacao = 'encerrada';
+  persist({ ...r, itens: ordenarLinhas(r.itens) });
+}
+
 let scanInFlight: Promise<PromocoesResult> | null = null;
 
 /** v64: quem quer agir depois de cada varredura que deu certo (ex.: adesao automatica). */
