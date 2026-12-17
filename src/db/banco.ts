@@ -629,6 +629,14 @@ export function serieDeVendasDoAnuncio(itemId: string, desde: string): VendaDoDi
   return r.map((x) => ({ data: String(x.d), unidades: Number(x.u) || 0, preco: Math.round((Number(x.p) || 0) * 100) / 100 }));
 }
 
+/** v117: preco de venda do anuncio em cada dia, das fotos diarias (preco_agora; senao o preco). */
+export function precosDiariosDoAnuncio(itemId: string, desde: string): Map<string, number> {
+  const r = abrirBanco()
+    .prepare(`SELECT data AS d, COALESCE(preco_agora, preco) AS p FROM fotos_anuncios WHERE item_id = ? AND data >= ? AND COALESCE(preco_agora, preco) > 0`)
+    .all(itemId, desde) as Array<{ d: string; p: number }>;
+  return new Map(r.map((x) => [String(x.d), Number(x.p)]));
+}
+
 /** v64: unidades vendidas (sem canceladas) de um anuncio entre duas datas YYYY-MM-DD, inclusive. */
 export function unidadesDoAnuncioNoPeriodo(itemId: string, de: string, ate: string): number {
   const r = abrirBanco()

@@ -167,6 +167,27 @@ describe('v116: lucro por dia com o historico', () => {
   });
 });
 
+describe('v117: anuncio caro que nao vende (Par Lanterna Guerra Diamond, R$ 669)', () => {
+  const base = { itemId: 'MLB4850761559', titulo: 'Diamond', rotulo: 'Campanha', nome: null, statusAnuncio: 'active', precoAtual: 669, voceRecebeHoje: 560, lucroHoje: 460, ofertaId: null, semEfeito: false } as any;
+  const L = [
+    { ...base, tipo: 'SMART', promocaoId: 'RT-1', situacao: 'proposta', precoProposto: 293.43, voceRecebe: 242.56, lucroPorVenda: 142.56, diferencaPorVenda: -317.44, inicio: '2026-12-01T00:00:00', fim: '2027-01-04T23:59:59' },
+    { ...base, tipo: 'SMART', promocaoId: 'EXP', situacao: 'proposta', precoProposto: 284.99, voceRecebe: 235.61, lucroPorVenda: 135.61, diferencaPorVenda: -324.39, inicio: '2026-12-14T00:00:00', fim: '2027-01-11T23:59:59' },
+    { ...base, tipo: 'PRICE_DISCOUNT', promocaoId: 'MDT', situacao: 'programada', precoProposto: 635.55, voceRecebe: 532.23, lucroPorVenda: 432.23, diferencaPorVenda: -27.77, inicio: '2026-12-21T00:00:00', fim: '2027-01-11T23:59:59' },
+  ] as any[];
+  const r = { ...REGRAS_PADRAO, ligado: true };
+  it('a R$ 669 vende ~0 por dia (fotos diarias): entra na de 57% que mais lucra por dia', () => {
+    const est = (_id: string, p: number | null) => (p == null ? null : p < 400 ? { porDia: 1.2, dias: 90 } : { porDia: 0, dias: 20 });
+    const { escolhas } = escolherAdesoes(comVendasPorDia(L, est), r);
+    expect(escolhas.map((e) => [e.linha.promocaoId, e.caminho])).toEqual([['RT-1', 'lucroDia']]);
+  });
+  it('sem saber o que vende a R$ 669: barra pelo desconto maximo de 15%, como antes', () => {
+    const est = (_id: string, p: number | null) => (p == null ? null : p < 400 ? { porDia: 1.2, dias: 90 } : null);
+    const a = escolherAdesoes(comVendasPorDia(L, est), r);
+    expect(a.escolhas).toHaveLength(0);
+    expect(a.porProposta.find((x) => x.linha.promocaoId === 'RT-1')!.motivo).toMatch(/desconto acima do maximo/);
+  });
+});
+
 describe('validarRegras', () => {
   it('as duas chaves sao independentes e os numeros ficam na faixa', () => {
     const r = validarRegras({ simular: true, ganhoMinimo: '1,5', margemMinimaPct: 500, maxPorRodada: 0 });
