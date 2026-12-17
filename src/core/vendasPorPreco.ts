@@ -1,5 +1,5 @@
 import { logger } from '../logger';
-import { bancoDisponivel, serieDeVendasDoAnuncio, type VendaDoDia } from '../db/banco';
+import { bancoDisponivel, precosDiariosDoAnuncio, serieDeVendasDoAnuncio, type VendaDoDia } from '../db/banco';
 
 /**
  * v116: QUANTO O ANUNCIO VENDE POR DIA EM CADA FAIXA DE PRECO, pelo historico de vendas guardado
@@ -14,6 +14,10 @@ import { bancoDisponivel, serieDeVendasDoAnuncio, type VendaDoDia } from '../db/
  * `diasHerdados` dias; depois disso o dia fica sem preco conhecido e nao conta). Vendas por dia num
  * preco = unidades dos dias com preco ate `faixaPct` dele / numero desses dias. Com menos de
  * `diasMinimos` dias na faixa, nao estima (null): a regra volta ao lucro por venda.
+ *
+ * v117: dia SEM venda usa o preco da foto diaria do anuncio (fotos_anuncios), quando ha. Sem isso,
+ * um anuncio caro que nao vende (caso da Par Lanterna Guerra Diamond a R$ 669, 2026-12-17) nao tinha
+ * dia nenhum no preco de hoje, e a regra nao sabia que ali ele vende ~0 por dia.
  */
 
 export interface Estimativa {
@@ -35,10 +39,15 @@ const DIA = 86400000;
 const dia = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
 /** Dia a dia (data, preco vigente, unidades) a partir das vendas. PURA. */
-export function diaADia(serie: VendaDoDia[], ateDia: string, o: OpcoesDaEstimativa = OPCOES_PADRAO): Array<{ data: string; preco: number; unidades: number }> {
+export function diaADia(
+  serie: VendaDoDia[],
+  ateDia: string,
+  o: OpcoesDaEstimativa = OPCOES_PADRAO,
+  precoDaFoto: Map<string, number> = new Map(),
+): Array<{ data: string; preco: number; unidades: number }> {
   const porData = new Map(serie.filter((s) => s.unidades > 0 && s.preco > 0).map((s) => [s.data, s]));
-  if (!porData.size) return [];
-  const datas = [...porData.keys()].sort();
+  const datas = [...porData.keys(), ...[...precoDaFoto.keys()].filter((d) => d <= ateDia)].sort();
+  if (!datas.length) return [];
   const out: Array<{ data: string; preco: number; unidades: number }> = [];
   let preco: number | null = null;
   let herdados = 0;
@@ -46,10 +55,15 @@ export function diaADia(serie: VendaDoDia[], ateDia: string, o: OpcoesDaEstimati
   for (let t = Date.parse(datas[0]); t <= fim; t += DIA) {
     const d = dia(t);
     const v = porData.get(d);
+    const foto = precoDaFoto.get(d);
     if (v) {
       preco = v.preco;
       herdados = 0;
       out.push({ data: d, preco: v.preco, unidades: v.unidades });
+    } else if (foto != null && foto > 0) {
+      preco = foto;
+      herdados = 0;
+      out.push({ data: d, preco: foto, unidades: 0 });
     } else if (preco != null && herdados < o.diasHerdados) {
       herdados++;
       out.push({ data: d, preco, unidades: 0 });
@@ -89,7 +103,13 @@ export function estimadorDoBanco(janelaDias = 365, hojeMs = Date.now()): Estimad
     let dias = cache.get(itemId);
     if (!dias) {
       try {
-        dias = diaADia(serieDeVendasDoAnuncio(itemId, desde), ontem);
+        let fotos = new Map<string, number>();
+        try {
+          fotos = precosDiariosDoAnuncio(itemId, desde);
+        } catch {
+          /* sem fotos diarias: so as vendas */
+        }
+        dias = diaADia(serieDeVendasDoAnuncio(itemId, desde), ontem, OPCOES_PADRAO, fotos);
       } catch (err: any) {
         logger.warn(`[PROMO-AUTO] Historico de vendas de ${itemId} ilegivel:`, err?.message || err);
         dias = [];

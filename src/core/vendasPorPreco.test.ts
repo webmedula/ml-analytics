@@ -12,6 +12,13 @@ describe('v116: vendas por dia em cada faixa de preco', () => {
     // 03 + 14 dias herdados = ate 17; 18 em diante fica sem preco conhecido
     expect(d.at(-1)!.data).toBe('2026-11-17');
   });
+  it('v117: dia sem venda usa o preco da foto diaria (anuncio caro que nao vende)', () => {
+    const fotos = new Map(Array.from({ length: 10 }, (_, i) => [`2026-12-0${i}`.replace('-0' + i, '-' + String(i + 1).padStart(2, '0')), 669]));
+    const d = diaADia([{ data: '2026-11-25', unidades: 3, preco: 290 }], '2026-12-10', undefined, fotos);
+    expect(d.find((x) => x.data === '2026-11-30')).toEqual({ data: '2026-11-30', preco: 290, unidades: 0 });
+    expect(d.filter((x) => x.preco === 669)).toHaveLength(10);
+    expect(estimarVendasPorDia(d, 669)).toEqual({ porDia: 0, dias: 10 });
+  });
   it('estima pela faixa de 10% e exige 7 dias', () => {
     const dias = [
       ...Array.from({ length: 20 }, (_, i) => ({ preco: 35, unidades: i % 2 ? 4 : 2 })),
