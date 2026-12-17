@@ -111,8 +111,10 @@ describe('produto ligado ao anuncio no Tiny (v110)', () => {
 });
 
 describe('variacoes sem SKU na leitura em lote (v112)', () => {
-  it('rele so quando alguma variacao veio sem SKU', () => {
-    expect(precisaReler({ id: 'MLB1' })).toBe(false);
+  it('rele quando o anuncio ou alguma variacao veio sem SKU', () => {
+    expect(precisaReler({ id: 'MLB1' })).toBe(true);
+    expect(precisaReler({ id: 'MLB1', attributes: [{ id: 'SELLER_SKU', value_name: '100-ENV-1' }] })).toBe(false);
+    expect(precisaReler({ id: 'MLB1', seller_custom_field: 'X' })).toBe(false);
     expect(precisaReler({ id: 'MLB1', variations: [{ id: 1, attributes: [{ id: 'SELLER_SKU', value_name: 'A-B' }] }] })).toBe(false);
     expect(precisaReler({ id: 'MLB1', variations: [{ id: 1, picture_ids: ['A'] }] })).toBe(true);
   });
