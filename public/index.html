@@ -1034,7 +1034,7 @@ async function salvarRegrasAuto() {
     promoAuto = await apiPost('/api/promocoes/auto', {
       ganhoMinimo: v('autoGanho').value, relampago: v('autoRelampago').checked,
       aceitarComDesconto: v('autoDesconto').checked, margemMinimaPct: v('autoMargem').value, maxPorRodada: v('autoTeto').value,
-      semPromocao: v('autoSemPromo').checked, descontoMaxPct: v('autoDescMax').value,
+      semPromocao: v('autoSemPromo').checked, descontoMaxPct: v('autoDescMax').value, sairDaAnterior: v('autoSair').checked,
     });
     renderAuto();
   } catch (e) { alert('Não salvou: ' + e.message); }
@@ -1079,7 +1079,9 @@ function resultadoRodada(a) {
     partes.push('<b>' + n('aderiu') + '</b> adesão(ões)');
     if (n('recusada')) partes.push(n('recusada') + ' recusada(s) pelo ML');
     if (n('pulou')) partes.push(n('pulou') + ' pulada(s) na hora');
+    if (n('saiu')) partes.push('saiu de <b>' + n('saiu') + '</b> promoção(ões) anterior(es) que pagavam menos');
   }
+  if (n('sairia')) partes.push('sairia de ' + n('sairia') + ' promoção(ões) anterior(es) que pagam menos (simulação)');
   if (ultima.simular) partes.push(n('aderiria') + (ultima.ligado ? ' simulada(s)' : ' que aderiria (simulação)'));
   const pul = Object.entries(ultima.pulados || {}).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([m, q]) => q + ' ' + (MOTIVO_PULO[m] || m)).join(' · ');
   const nada = !ultima.decisoes.length;
@@ -1136,7 +1138,7 @@ function renderAuto() {
 
   // Última rodada de verdade
   if (ultima && ultima.ligado && ultima.decisoes.length) {
-    const ROT = { aderiu: '✅ aderiu', recusada: '❌ ML recusou', pulou: '⏭️ pulou', aderiria: 'aderiria' };
+    const ROT = { aderiu: '✅ aderiu', recusada: '❌ ML recusou', pulou: '⏭️ pulou', aderiria: 'aderiria', saiu: '↩️ saiu da anterior', sairia: 'sairia da anterior' };
     h += '<details style="margin-top:8px"><summary class="muted">Última rodada: ' + ultima.decisoes.filter(d => d.acao === 'aderiu').length + ' adesão(ões)</summary><div class="table-scroll"><table><tbody>' +
       ultima.decisoes.map(d => '<tr><td>' + esc(d.titulo || d.itemId) + '<div class="muted">' + esc(d.itemId) + ' · ' + esc(d.rotulo) + '</div></td><td>' + esc(d.motivo) + '</td><td>' + ROT[d.acao] + (d.detalhe ? '<div class="muted">' + esc(d.detalhe) + '</div>' : '') + '</td></tr>').join('') +
       '</tbody></table></div></details>';
@@ -1146,12 +1148,13 @@ function renderAuto() {
   // Regras
   h += '<details style="margin-top:8px"><summary class="muted">Regras: adere quando rende pelo menos ' + fmtMoney(r.ganhoMinimo) + ' a mais por venda' +
       (r.aceitarComDesconto ? ', ou quando reduz mas o lucro fica acima de ' + r.margemMinimaPct + '% do preço' : '') +
-      (r.semPromocao ? '; anúncio sem promoção entra na que mais rende (desconto até ' + r.descontoMaxPct + '%)' : '') + (r.relampago ? '' : ', sem relâmpago') + '</summary>' +
+      (r.semPromocao ? '; anúncio sem promoção entra na que mais rende (desconto até ' + r.descontoMaxPct + '%)' : '') + (r.relampago ? '' : ', sem relâmpago') + (r.sairDaAnterior === false ? '' : '; sai da promoção anterior quando já está numa que paga mais') + '</summary>' +
     '<div class="row" style="margin:8px 0;gap:14px;flex-wrap:wrap">' +
       '<label class="muted">Ganho mínimo por venda R$ <input id="autoGanho" class="txt" style="width:70px" value="' + String(r.ganhoMinimo).replace('.', ',') + '"></label>' +
       '<label class="muted"><input type="checkbox" id="autoRelampago"' + (r.relampago ? ' checked' : '') + '> relâmpago entra sempre, em paralelo com as outras (reserva o estoque mínimo; nunca com prejuízo)</label>' +
       '<label class="muted"><input type="checkbox" id="autoDesconto"' + (r.aceitarComDesconto ? ' checked' : '') + '> aceitar promoção que reduz o que recebo, se o lucro for ≥ <input id="autoMargem" class="txt" style="width:45px" value="' + r.margemMinimaPct + '">% do preço (só com custo no Tiny)</label>' +
       '<label class="muted"><input type="checkbox" id="autoSemPromo"' + (r.semPromocao ? ' checked' : '') + '> anúncio <b>sem nenhuma promoção</b>: entrar na proposta que deixa você recebendo mais, mesmo que reduza um pouco, com desconto de até <input id="autoDescMax" class="txt" style="width:45px" value="' + (r.descontoMaxPct ?? 15) + '">% (com custo no Tiny, respeita também o lucro mínimo de ' + r.margemMinimaPct + '%)</label>' +
+      '<label class="muted"><input type="checkbox" id="autoSair"' + (r.sairDaAnterior === false ? '' : ' checked') + '> <b>sair da promoção anterior</b> quando o anúncio já está numa que paga mais (com as duas, o ML segue na que já estava). Só sai se a nova já começou e vai até o fim da anterior; relâmpago fica de fora</label>' +
       '<label class="muted">No máximo <input id="autoTeto" class="txt" style="width:45px" value="' + r.maxPorRodada + '"> adesões por rodada</label>' +
       '<button class="secondary" onclick="salvarRegrasAuto()">Salvar regras</button>' +
     '</div><div class="muted">Nunca adere: promoção que dá prejuízo, que não muda o preço, anúncio pausado, anúncio que já tem promoção programada. Uma promoção por anúncio, a que mais rende. Antes de aderir, relê a oferta no ML e desiste se o preço tiver piorado.</div></details>';

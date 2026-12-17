@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escolherAdesoes, janelaDaSimulada, motivoParaPular, recusadasRecentes, REGRAS_PADRAO, registrarSimuladas, validarRegras, type Linha, type RegrasAuto } from './promocoesAuto';
+import { escolherAdesoes, escolherSaidas, janelaDaSimulada, motivoParaPular, recusadasRecentes, REGRAS_PADRAO, registrarSimuladas, validarRegras, type Linha, type RegrasAuto } from './promocoesAuto';
 
 const regras: RegrasAuto = { ...REGRAS_PADRAO, simular: true };
 let n = 0;
@@ -90,6 +90,38 @@ describe('v113: relampago em paralelo', () => {
   it('vem primeiro na lista, para o teto por rodada nao corta-la', () => {
     const { escolhas } = escolherAdesoes([linha({ itemId: 'MLB9', diferencaPorVenda: 50 }), linha({ tipo: 'LIGHTNING', diferencaPorVenda: -2 })], regras);
     expect(escolhas[0].linha.tipo).toBe('LIGHTNING');
+  });
+});
+
+describe('v114: sair da promocao anterior', () => {
+  // Caso real (print de 2026-12-17): Par Lanterna Traseira Guerra, MLB5055956453.
+  const agora = Date.parse('2026-12-17T15:00:00Z');
+  const base = { itemId: 'MLB5055956453', titulo: 'Par Lanterna', statusAnuncio: 'active', precoAtual: 269.99, semEfeito: false, ofertaId: null } as any;
+  const ativa = { ...base, tipo: 'SMART', promocaoId: 'P-A', ofertaId: 'OFFER-A', situacao: 'ativa', precoProposto: 213.39, voceRecebe: 166.66, inicio: '2026-12-01T00:00:00Z', fim: '2027-01-04T23:59:59Z' };
+  const prog = { ...base, tipo: 'SMART', promocaoId: 'P-B', situacao: 'programada', precoProposto: 213.39, voceRecebe: 168.26, inicio: '2026-12-14T00:00:00Z', fim: '2027-01-11T23:59:59Z' };
+  const relam = { ...base, tipo: 'LIGHTNING', promocaoId: 'P-R', situacao: 'programada', precoProposto: 211.25, voceRecebe: 190, inicio: '2026-12-21T15:00:00Z', fim: '2026-12-22T03:00:00Z' };
+  const r = { ...REGRAS_PADRAO, ligado: true };
+
+  it('sai da ativa quando ja esta numa programada que paga mais, ja comecou e vai ate depois', () => {
+    const s = escolherSaidas([ativa, prog, relam], r, agora);
+    expect(s.map((x) => x.linha.promocaoId)).toEqual(['P-A']);
+    expect(s[0].motivo).toMatch(/R\$ 1,60 a mais/);
+  });
+  it('nao sai se a nova ainda nao comecou, acaba antes, paga pouco a mais ou a chave esta desligada', () => {
+    expect(escolherSaidas([ativa, { ...prog, inicio: '2026-12-20T00:00:00Z' }], r, agora)).toHaveLength(0);
+    expect(escolherSaidas([ativa, { ...prog, fim: '2026-12-31T00:00:00Z' }], r, agora)).toHaveLength(0);
+    expect(escolherSaidas([ativa, { ...prog, voceRecebe: 166.9 }], r, agora)).toHaveLength(0);
+    expect(escolherSaidas([ativa, prog], { ...r, sairDaAnterior: false }, agora)).toHaveLength(0);
+  });
+  it('relampago nunca tira a anterior, e ativa relampago nunca sai', () => {
+    expect(escolherSaidas([ativa, relam], r, agora)).toHaveLength(0);
+    expect(escolherSaidas([{ ...ativa, tipo: 'LIGHTNING' }, prog], r, agora)).toHaveLength(0);
+  });
+  it('conta a proposta aderida nesta rodada; nao repete o que ja saiu', () => {
+    const prop = { ...prog, situacao: 'proposta' };
+    expect(escolherSaidas([ativa, prop], r, agora)).toHaveLength(0);
+    expect(escolherSaidas([ativa, prop], r, agora, [prop])).toHaveLength(1);
+    expect(escolherSaidas([ativa, prog], r, agora, [], new Set(['MLB5055956453|SMART|P-A']))).toHaveLength(0);
   });
 });
 

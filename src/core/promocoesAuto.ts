@@ -5,7 +5,7 @@ import { logger } from '../logger';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
 import { comLucro, getFichas, type LucroDaPromocao } from './lucro';
 import { aoTerminarVarredura, chaveDaPromocao, getPromocoes, type LinhaPromocao } from './promocoes';
-import { AdesaoBloqueada, aderir, MODO_DO_TIPO, simularAdesao } from './promocoesAdesao';
+import { AdesaoBloqueada, aderir, MODO_DO_TIPO, sairDaPromocao, simularAdesao } from './promocoesAdesao';
 import { diaBrasilia, paraIso } from './promocoesAcompanhamento';
 import { getConversion } from './conversion';
 import { bancoDisponivel, unidadesDoAnuncioNoPeriodo } from '../db/banco';
@@ -34,6 +34,11 @@ import { bancoDisponivel, unidadesDoAnuncioNoPeriodo } from '../db/banco';
  *    barrada por programada e nao tira o lugar da escolha normal do anuncio. So nunca entra com
  *    prejuizo, anuncio pausado, tipo desconhecido ou recusa recente do ML. Relampago programada
  *    tambem nao barra mais as outras propostas do anuncio.
+ *  - v114: SAIR DA ANTERIOR (pedido do vendedor, 2026-12-17). Quando o anuncio fica com duas
+ *    promocoes valendo, o ML segue na que ja estava, mesmo pagando menos. Com `sairDaAnterior`
+ *    ligada, a rodada sai da ativa quando outra em que ele ja entrou (agora ou antes) paga pelo menos
+ *    `ganhoMinimo` a mais por venda, ja comecou e dura pelo menos ate o fim da ativa (nunca deixa o
+ *    anuncio sem promocao antes da hora). Relampago nunca entra nessa conta: nem sai, nem tira.
  */
 
 export interface RegrasAuto {
@@ -57,6 +62,8 @@ export interface RegrasAuto {
    */
   semPromocao: boolean;
   descontoMaxPct: number;
+  /** v114: sair da promocao ativa quando ele ja esta numa que paga mais (ver escolherSaidas) */
+  sairDaAnterior: boolean;
 }
 
 export const REGRAS_PADRAO: RegrasAuto = {
@@ -69,6 +76,7 @@ export const REGRAS_PADRAO: RegrasAuto = {
   maxPorRodada: 20,
   semPromocao: false,
   descontoMaxPct: 15,
+  sairDaAnterior: true,
 };
 
 export type Linha = LinhaPromocao & Partial<LucroDaPromocao>;
@@ -218,6 +226,46 @@ export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<stri
   return { escolhas, pulados };
 }
 
+/**
+ * v114: de quais promocoes ATIVAS sair, porque o anuncio ja esta numa que paga mais. PURA.
+ * `entrouAgora`: propostas aderidas nesta rodada (ainda aparecem como proposta no cache).
+ * `evitar`: chaves de que ja saiu ou que o ML recusou ha pouco.
+ */
+export function escolherSaidas(linhas: Linha[], r: RegrasAuto, agoraMs: number, entrouAgora: Linha[] = [], evitar: Set<string> = new Set()): Escolha[] {
+  if (!r.sairDaAnterior) return [];
+  const novas = new Set(entrouAgora.map((l) => chaveDaPromocao(l.itemId, l)));
+  const ms = (v: string | null | undefined) => Date.parse(paraIso(v ?? null) ?? '');
+  const saidas: Escolha[] = [];
+  const porItem = new Map<string, Linha[]>();
+  for (const l of linhas) {
+    if (!porItem.has(l.itemId)) porItem.set(l.itemId, []);
+    porItem.get(l.itemId)!.push(l);
+  }
+  for (const ls of porItem.values()) {
+    const ativa = ls.find((l) => l.situacao === 'ativa' && !ehRelampago(l.tipo));
+    if (!ativa || ativa.voceRecebe == null || evitar.has(chaveDaPromocao(ativa.itemId, ativa))) continue;
+    if (!ativa.promocaoId && !ativa.ofertaId) continue;
+    const fimAtiva = ms(ativa.fim);
+    const melhores = ls.filter((l) => {
+      if (l === ativa || ehRelampago(l.tipo) || l.voceRecebe == null || l.daPrejuizo === true) return false;
+      if (l.situacao !== 'programada' && !(l.situacao === 'proposta' && novas.has(chaveDaPromocao(l.itemId, l)))) return false;
+      const ini = ms(l.inicio);
+      if (Number.isFinite(ini) && ini > agoraMs) return false; // ainda nao comecou
+      const fim = ms(l.fim);
+      if (Number.isFinite(fim) && (fim < agoraMs || !Number.isFinite(fimAtiva) || fim < fimAtiva)) return false; // acabaria antes
+      return l.voceRecebe - ativa.voceRecebe! >= r.ganhoMinimo;
+    });
+    if (!melhores.length) continue;
+    melhores.sort((a, b) => b.voceRecebe! - a.voceRecebe!);
+    const m = melhores[0];
+    saidas.push({
+      linha: ativa,
+      motivo: `sai desta (recebe ${brl(ativa.voceRecebe)}) porque ja esta em ${m.nome || m.rotulo} (recebe ${brl(m.voceRecebe!)}, ${brl(m.voceRecebe! - ativa.voceRecebe)} a mais por venda); com as duas, o ML seguia na que paga menos`,
+    });
+  }
+  return saidas;
+}
+
 /** Normaliza o que vem do painel. PURA. */
 export function validarRegras(entrada: any, atual: RegrasAuto = REGRAS_PADRAO): RegrasAuto {
   const e = entrada || {};
@@ -235,6 +283,7 @@ export function validarRegras(entrada: any, atual: RegrasAuto = REGRAS_PADRAO): 
     maxPorRodada: Math.trunc(n(e.maxPorRodada, atual.maxPorRodada, 1, 100)),
     semPromocao: typeof e.semPromocao === 'boolean' ? e.semPromocao : atual.semPromocao ?? false,
     descontoMaxPct: n(e.descontoMaxPct, atual.descontoMaxPct ?? 15, 1, 90),
+    sairDaAnterior: typeof e.sairDaAnterior === 'boolean' ? e.sairDaAnterior : atual.sairDaAnterior ?? true,
   };
 }
 
@@ -253,8 +302,9 @@ export interface DecisaoAuto {
   diferencaPorVenda: number | null;
   lucroPorVenda: number | null;
   motivo: string;
-  /** aderiu | aderiria (simulacao) | recusada (pelo ML) | pulou (mudou no ML, trava desligada...) */
-  acao: 'aderiu' | 'aderiria' | 'recusada' | 'pulou';
+  /** aderiu | aderiria (simulacao) | recusada (pelo ML) | pulou (mudou no ML, trava desligada...) |
+   * v114: saiu / sairia (simulacao) da promocao anterior */
+  acao: 'aderiu' | 'aderiria' | 'recusada' | 'pulou' | 'saiu' | 'sairia';
   detalhe: string | null;
 }
 
@@ -476,11 +526,11 @@ export function vantagemDaSimulacao(agoraMs = Date.now()): Vantagem {
 }
 
 /** Chaves que o ML recusou nas ultimas 24h: nao tenta de novo a cada varredura. PURA. */
-export function recusadasRecentes(rodadas: RodadaAuto[], agoraMs: number, horas = 24): Set<string> {
+export function recusadasRecentes(rodadas: RodadaAuto[], agoraMs: number, horas = 24, acoes: DecisaoAuto['acao'][] = ['recusada']): Set<string> {
   const s = new Set<string>();
   for (const r of rodadas) {
     if (agoraMs - Date.parse(r.quando) > horas * 3600_000) continue;
-    for (const d of r.decisoes) if (d.acao === 'recusada') s.add(d.chave);
+    for (const d of r.decisoes) if (acoes.includes(d.acao)) s.add(d.chave);
   }
   return s;
 }
@@ -580,6 +630,35 @@ async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | n
     }
   }
 
+  // v114: sair da promocao anterior quando ele ja esta numa que paga mais.
+  const entrou = escolhas.filter((_e, i) => {
+    const d = rodada.decisoes.find((x) => x.chave === chaveDaPromocao(escolhas[i].linha.itemId, escolhas[i].linha));
+    return d ? d.acao === 'aderiu' || d.acao === 'aderiria' : false;
+  }).map((e) => e.linha);
+  const jaTratadas = recusadasRecentes(estado.rodadas, Date.now(), 24, ['saiu', 'recusada']);
+  for (const { linha: l, motivo } of escolherSaidas(linhas, r, Date.now(), entrou, jaTratadas)) {
+    const d: DecisaoAuto = {
+      itemId: l.itemId, titulo: l.titulo, tipo: l.tipo, rotulo: l.rotulo, nome: l.nome, promocaoId: l.promocaoId,
+      chave: chaveDaPromocao(l.itemId, l), precoAtual: l.precoAtual, precoProposto: l.precoProposto,
+      diferencaPorVenda: null, lucroPorVenda: l.lucroPorVenda ?? null, motivo, acao: 'sairia', detalhe: null,
+    };
+    rodada.decisoes.push(d);
+    if (!r.ligado) continue;
+    if (!config.promocoesEnabled) {
+      d.acao = 'pulou';
+      d.detalhe = 'trava PROMOCOES_ENABLED desligada';
+      continue;
+    }
+    try {
+      const erro = await sairDaPromocao(l.itemId, { tipo: l.tipo, promocaoId: l.promocaoId, ofertaId: l.ofertaId ?? null });
+      d.acao = erro ? 'recusada' : 'saiu';
+      d.detalhe = erro;
+    } catch (err: any) {
+      d.acao = 'pulou';
+      d.detalhe = err instanceof AdesaoBloqueada ? err.message : `erro: ${err?.message || err}`;
+    }
+  }
+
   const atual = lerEstado(); // as regras podem ter mudado durante a rodada
   gravarEstado({
     ...atual,
@@ -588,7 +667,7 @@ async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | n
     simulandoDesde: r.simular ? atual.simulandoDesde ?? rodada.quando : atual.simulandoDesde,
   });
   const conta = (a: DecisaoAuto['acao']) => rodada.decisoes.filter((x) => x.acao === a).length;
-  logger.info(`[PROMO-AUTO] Rodada (simular=${r.simular}, ligado=${r.ligado}, ${gatilho}): ${conta('aderiu')} aderida(s), ${conta('aderiria')} simulada(s), ${conta('recusada')} recusada(s), ${conta('pulou')} pulada(s).`);
+  logger.info(`[PROMO-AUTO] Rodada (simular=${r.simular}, ligado=${r.ligado}, ${gatilho}): ${conta('aderiu')} aderida(s), ${conta('aderiria')} simulada(s), ${conta('recusada')} recusada(s), ${conta('pulou')} pulada(s), ${conta('saiu')} saida(s) da anterior.`);
   return rodada;
 }
 

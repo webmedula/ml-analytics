@@ -945,13 +945,17 @@ export async function getSalePriceRaw(itemId: string): Promise<any> {
 
 /** POST com o token do ML. Sem retry de 429: repetir poderia aderir duas vezes. */
 async function mlPost<T>(path: string, body: unknown): Promise<T> {
+  return mlWrite<T>('POST', path, body);
+}
+
+async function mlWrite<T>(method: 'POST' | 'DELETE', path: string, body?: unknown): Promise<T> {
   let retried401 = false;
   for (;;) {
     const token = await ensureValidMlToken();
     const res = await fetchWithTimeout(`${config.mlApiBaseUrl}${path}`, {
-      method: 'POST',
+      method,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     // 401 = token vencido: o ML recusou antes de gravar, entao repetir uma vez e seguro.
     if (res.status === 401 && !retried401) {
@@ -1030,6 +1034,19 @@ export async function getItemBasico(itemId: string): Promise<{ id: string; title
 /** Adere o anuncio a uma promocao (POST /seller-promotions/items/{id}). */
 export async function joinPromotion(itemId: string, corpo: Record<string, unknown>): Promise<any> {
   return mlPost<any>(`/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`, corpo);
+}
+
+/**
+ * v114: tira o anuncio de UMA promocao (DELETE /seller-promotions/items/{id} com promotion_type,
+ * promotion_id e, nas campanhas com oferta como SMART, offer_id; doc "Campanhas automatizadas" do ML).
+ * Sem retry de 429, como o POST. So a saida da promocao anterior na adesao automatica usa.
+ */
+export async function leavePromotion(itemId: string, p: { tipo: string; promocaoId: string | null; ofertaId: string | null }): Promise<any> {
+  const q = new URLSearchParams({ promotion_type: p.tipo });
+  if (p.promocaoId) q.set('promotion_id', p.promocaoId);
+  if (p.ofertaId) q.set('offer_id', p.ofertaId);
+  q.set('app_version', 'v2');
+  return mlWrite<any>('DELETE', `/seller-promotions/items/${encodeURIComponent(itemId)}?${q.toString()}`);
 }
 
 
