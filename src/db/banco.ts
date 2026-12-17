@@ -618,6 +618,17 @@ export function primeiraVenda(): string | null {
   return r[0]?.d ?? null;
 }
 
+/** v116: vendas de um anuncio por dia (unidades e preco medio pago), sem canceladas. */
+export interface VendaDoDia { data: string; unidades: number; preco: number }
+export function serieDeVendasDoAnuncio(itemId: string, desde: string): VendaDoDia[] {
+  const r = abrirBanco()
+    .prepare(`SELECT data AS d, COALESCE(SUM(quantidade),0) AS u, SUM(preco_unitario * COALESCE(quantidade,1)) / NULLIF(SUM(COALESCE(quantidade,1)),0) AS p
+      FROM vendas WHERE item_id = ? AND data >= ? AND COALESCE(status,'') <> 'cancelled' AND preco_unitario > 0 AND data IS NOT NULL
+      GROUP BY data ORDER BY data`)
+    .all(itemId, desde) as Array<{ d: string; u: number; p: number | null }>;
+  return r.map((x) => ({ data: String(x.d), unidades: Number(x.u) || 0, preco: Math.round((Number(x.p) || 0) * 100) / 100 }));
+}
+
 /** v64: unidades vendidas (sem canceladas) de um anuncio entre duas datas YYYY-MM-DD, inclusive. */
 export function unidadesDoAnuncioNoPeriodo(itemId: string, de: string, ate: string): number {
   const r = abrirBanco()

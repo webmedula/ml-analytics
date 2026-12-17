@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contaNoPreco, escolherAdesoes, escolherSaidas, montarPrevia, motivoNoPrecoDoMl, sobrepoe, janelaDaSimulada, motivoParaPular, recusadasRecentes, REGRAS_PADRAO, registrarSimuladas, validarRegras, type Linha, type RegrasAuto } from './promocoesAuto';
+import { comVendasPorDia, contaNoPreco, escolherAdesoes, escolherSaidas, montarPrevia, motivoNoPrecoDoMl, sobrepoe, janelaDaSimulada, motivoParaPular, recusadasRecentes, REGRAS_PADRAO, registrarSimuladas, validarRegras, type Linha, type RegrasAuto } from './promocoesAuto';
 
 const regras: RegrasAuto = { ...REGRAS_PADRAO, simular: true };
 let n = 0;
@@ -123,6 +123,47 @@ describe('v114: sair da promocao anterior', () => {
     expect(escolherSaidas([ativa, prop], r, agora)).toHaveLength(0);
     expect(escolherSaidas([ativa, prop], r, agora, [prop])).toHaveLength(1);
     expect(escolherSaidas([ativa, prog], r, agora, [], new Set(['MLB5055956453|SMART|P-A']))).toHaveLength(0);
+  });
+});
+
+describe('v116: lucro por dia com o historico', () => {
+  // Caso real (print de 2026-12-17): Sensor TPMS, custo baixo, vende historicamente perto de R$ 35.
+  const base = { itemId: 'MLB4109133481', titulo: 'Sensor TPMS', rotulo: 'Campanha', nome: null, statusAnuncio: 'active', precoAtual: 34.91, voceRecebeHoje: 23.87, lucroHoje: 13.87, ofertaId: null } as any;
+  const natal = { ...base, tipo: 'DEAL', promocaoId: 'NATAL', nome: 'Natal', situacao: 'ativa', precoProposto: 34.91, voceRecebe: 23.87, lucroPorVenda: 13.87, diferencaPorVenda: 0, semEfeito: false, inicio: '2026-12-13T00:00:00', fim: '2026-12-24T23:59:59' };
+  const natalMelhorar = { ...base, tipo: 'DEAL', promocaoId: 'NATAL-2', nome: 'Natal', situacao: 'proposta', precoProposto: 34.56, voceRecebe: 23.56, lucroPorVenda: 13.56, diferencaPorVenda: -0.31, semEfeito: false, inicio: '2026-12-13T00:00:00', fim: '2026-12-24T23:59:59' };
+  const melhorDeTodos = { ...base, tipo: 'PRICE_DISCOUNT', promocaoId: 'MDT', nome: 'O melhor de todos os dias', situacao: 'programada', precoProposto: 74.95, voceRecebe: 57.81, lucroPorVenda: 47.81, diferencaPorVenda: 33.94, semEfeito: false, inicio: '2026-12-21T00:00:00', fim: '2027-01-11T23:59:59' };
+  const dezembro = { ...base, tipo: 'SELLER_CAMPAIGN', promocaoId: 'DEZ', nome: 'DEZEMBRO', situacao: 'proposta', precoProposto: 36.99, voceRecebe: 25.7, lucroPorVenda: 15.7, diferencaPorVenda: null, semEfeito: true, inicio: '2026-12-08T00:00:00', fim: '2027-01-07T23:59:59' };
+  const L = [natal, natalMelhorar, melhorDeTodos, dezembro] as any[];
+  // historico: ~3 por dia perto de R$ 35, quase nada perto de R$ 75
+  const estimar = (_id: string, p: number | null) => (p == null ? null : p < 50 ? { porDia: 3, dias: 200 } : { porDia: 0.2, dias: 30 });
+  const r = { ...REGRAS_PADRAO, ligado: true };
+
+  it('com historico: entra na DEZEMBRO, que segura o preco depois que a Natal acaba', () => {
+    const { escolhas } = escolherAdesoes(comVendasPorDia(L, estimar), r);
+    expect(escolhas.map((e) => e.linha.promocaoId)).toEqual(['DEZ']);
+    expect(escolhas[0].depoisDaAtual).toBe(true);
+    expect(escolhas[0].motivo).toMatch(/segura o preco depois que a atual acaba \(24\/12\)/);
+  });
+  it('sem historico (ou com a regra desligada): a de R$ 74,95 parece melhor por venda e barra a DEZEMBRO', () => {
+    expect(escolherAdesoes(comVendasPorDia(L, () => null), r).escolhas).toHaveLength(0);
+    expect(escolherAdesoes(comVendasPorDia(L, estimar), { ...r, lucroPorDia: false }).escolhas).toHaveLength(0);
+  });
+  it('reduz por venda mas vende mais: entra pelo lucro por dia, com margem minima', () => {
+    const atual = { ...base, precoAtual: 45, voceRecebeHoje: 32, lucroHoje: 22 };
+    const prop = { ...atual, tipo: 'DEAL', promocaoId: 'P-BAIXO', situacao: 'proposta', precoProposto: 34.9, voceRecebe: 23.8, lucroPorVenda: 13.8, diferencaPorVenda: -8.2, semEfeito: false, inicio: null, fim: null };
+    const est = (_id: string, p: number | null) => (p == null ? null : p < 40 ? { porDia: 3, dias: 200 } : { porDia: 1, dias: 60 });
+    const { escolhas } = escolherAdesoes(comVendasPorDia([prop as any], est), r);
+    expect(escolhas.map((e) => e.caminho)).toEqual(['lucroDia']);
+    expect(escolhas[0].motivo).toMatch(/lucra R\$ 19,40 a mais por dia: vende ~3,0\/dia/);
+    // margem minima: 13,8 / 34,9 = 39%; com 50% nao entra
+    expect(escolherAdesoes(comVendasPorDia([prop as any], est), { ...r, margemMinimaPct: 50 }).escolhas).toHaveLength(0);
+    // sem custo no Tiny nao usa o lucro por dia
+    expect(escolherAdesoes(comVendasPorDia([{ ...prop, lucroPorVenda: null, lucroHoje: null } as any], est), r).escolhas).toHaveLength(0);
+  });
+  it('a previa mostra vendas e lucro por dia', () => {
+    const p = montarPrevia(comVendasPorDia(L, estimar), r);
+    const dez = p[0].linhas.find((x) => x.nome === 'DEZEMBRO')!;
+    expect(dez).toMatchObject({ decisao: 'entra', vendasDia: 3, lucroDia: 47.1 });
   });
 });
 

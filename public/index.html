@@ -1034,7 +1034,7 @@ async function salvarRegrasAuto() {
     promoAuto = await apiPost('/api/promocoes/auto', {
       ganhoMinimo: v('autoGanho').value, relampago: v('autoRelampago').checked,
       aceitarComDesconto: v('autoDesconto').checked, margemMinimaPct: v('autoMargem').value, maxPorRodada: v('autoTeto').value,
-      descontoMaxPct: v('autoDescMax').value, sairDaAnterior: v('autoSair').checked,
+      descontoMaxPct: v('autoDescMax').value, sairDaAnterior: v('autoSair').checked, lucroPorDia: v('autoLucroDia').checked,
     });
     renderAuto();
   } catch (e) { alert('Não salvou: ' + e.message); }
@@ -1154,6 +1154,7 @@ function renderAuto() {
       '<label class="muted"><input type="checkbox" id="autoRelampago"' + (r.relampago ? ' checked' : '') + '> relâmpago entra sempre, em paralelo com as outras (reserva o estoque mínimo; nunca com prejuízo)</label>' +
       '<label class="muted"><input type="checkbox" id="autoDesconto"' + (r.aceitarComDesconto ? ' checked' : '') + '> aceitar promoção que reduz o que recebo, se o lucro for ≥ <input id="autoMargem" class="txt" style="width:45px" value="' + r.margemMinimaPct + '">% do preço (só com custo no Tiny)</label>' +
       '<label class="muted">Anúncio <b>sem promoção nas datas</b> da proposta: entra na de maior lucro, mesmo que reduza o que recebe hoje, com desconto de até <input id="autoDescMax" class="txt" style="width:45px" value="' + (r.descontoMaxPct ?? 15) + '">% (com custo no Tiny, respeita também o lucro mínimo de ' + r.margemMinimaPct + '%)</label>' +
+      '<label class="muted"><input type="checkbox" id="autoLucroDia"' + (r.lucroPorDia === false ? '' : ' checked') + '> <b>comparar pelo lucro por dia</b>: lucro por venda × quanto o anúncio vende por dia naquele preço, pelo histórico de vendas (só com custo no Tiny; sem histórico no preço, volta ao lucro por venda). Aceita reduzir o preço se o lucro por dia subir e o lucro ficar acima da margem mínima</label>' +
       '<label class="muted"><input type="checkbox" id="autoSair"' + (r.sairDaAnterior === false ? '' : ' checked') + '> <b>sair da promoção anterior</b> quando o anúncio já está numa que paga mais (com as duas, o ML segue na que já estava). Só sai se a nova já começou e vai até o fim da anterior; relâmpago fica de fora</label>' +
       '<label class="muted">No máximo <input id="autoTeto" class="txt" style="width:45px" value="' + r.maxPorRodada + '"> adesões por rodada</label>' +
       '<button class="secondary" onclick="salvarRegrasAuto()">Salvar regras</button>' +
@@ -1192,9 +1193,10 @@ function listaPreviaAuto() {
   const datas = l => (l.inicio ? fmtData(l.inicio) : '') + (l.fim ? ' a ' + fmtData(l.fim) : '');
   return lista.slice(0, 150).map(a => '<details' + (q ? ' open' : '') + ' style="margin:4px 0"><summary>' + esc(a.titulo || a.itemId) + ' <span class="muted">· ' + esc(a.itemId) + ' · hoje ' + fmtMoney(a.precoAtual) + ' (recebe ' + fmtMoney(a.voceRecebeHoje) + ') · ' +
     (a.entram ? a.entram + ' entra(m)' : 'nenhuma entra') + '</span></summary>' +
-    '<div class="table-scroll"><table><thead><tr><th>Promoção</th><th>Datas</th><th class="num">Preço</th><th class="num">Recebe</th><th class="num">Lucro</th><th>Decisão</th></tr></thead><tbody>' +
+    '<div class="table-scroll"><table><thead><tr><th>Promoção</th><th>Datas</th><th class="num">Preço</th><th class="num">Recebe</th><th class="num">Lucro</th><th class="num" title="Vendas por dia nesse preço, pelo histórico de vendas">Vendas/dia</th><th class="num">Lucro/dia</th><th>Decisão</th></tr></thead><tbody>' +
     a.linhas.map(l => '<tr><td>' + esc(l.nome || l.rotulo) + '<div class="muted">' + esc(l.rotulo) + '</div></td><td>' + datas(l) + '</td>' +
       '<td class="num">' + fmtMoney(l.precoProposto) + '</td><td class="num">' + fmtMoney(l.voceRecebe) + '</td><td class="num">' + fmtMoney(l.lucroPorVenda) + '</td>' +
+      '<td class="num">' + (l.vendasDia != null ? String(Math.round(l.vendasDia * 10) / 10).replace('.', ',') : '—') + '</td><td class="num">' + (l.lucroDia != null ? fmtMoney(l.lucroDia) : '—') + '</td>' +
       '<td>' + SIT[l.decisao] + (l.motivo ? '<div class="muted">' + esc(l.motivo) + '</div>' : '') + '</td></tr>').join('') +
     '</tbody></table></div></details>').join('') + (lista.length > 150 ? '<div class="muted">Mostrando 150 de ' + lista.length + '. Use a busca.</div>' : '');
 }
