@@ -232,6 +232,8 @@ let emAndamento: Promise<Resultado> | null = null;
 /** Variacao sem SKU na leitura em lote: o ML so manda os atributos da variacao (onde fica o SELLER_SKU) com include_attributes=all. */
 export function precisaReler(item: any): boolean {
   const variacoes: any[] = Array.isArray(item?.variations) ? item.variations : [];
+  // v118: anuncio sem variacao e sem SKU na leitura em lote tambem e relido (o SKU pode vir so na leitura completa).
+  if (!variacoes.length) return !skuDe(item);
   return variacoes.some((v) => !skuDe(v));
 }
 
@@ -246,8 +248,14 @@ async function completarVariacoes(corpos: any[]): Promise<number> {
     if (!precisaReler(item)) continue;
     try {
       const completo = await mlGet<any>(`/items/${encodeURIComponent(String(item.id))}?include_attributes=all`);
-      if (Array.isArray(completo?.variations)) {
-        corpos[i] = { ...item, variations: completo.variations, pictures: Array.isArray(completo.pictures) && completo.pictures.length ? completo.pictures : item.pictures };
+      if (completo && typeof completo === 'object') {
+        corpos[i] = {
+          ...item,
+          variations: Array.isArray(completo.variations) ? completo.variations : item.variations,
+          attributes: Array.isArray(completo.attributes) && completo.attributes.length ? completo.attributes : item.attributes,
+          seller_custom_field: completo.seller_custom_field ?? item.seller_custom_field,
+          pictures: Array.isArray(completo.pictures) && completo.pictures.length ? completo.pictures : item.pictures,
+        };
         relidos++;
       }
     } catch (err) {
