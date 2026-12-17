@@ -11,7 +11,7 @@ import { montarHistoricoPrecos } from '../core/historicoPrecos';
 import { buscarHistoricoDeVendas, estadoDaBuscaHistorico } from '../db/ingestao';
 import { primeiraVenda, vendasPorMesEPreco } from '../db/banco';
 import { diaBrasilia } from '../core/promocoesAcompanhamento';
-import { obterAuto, rodarAutoEmSegundoPlano, salvarRegras, zerarSimulacao } from '../core/promocoesAuto';
+import { obterAuto, previaAuto, rodarAutoEmSegundoPlano, salvarRegras, zerarSimulacao } from '../core/promocoesAuto';
 import { AdesaoBloqueada, aderir, historicoParaPainel, lerHistoricoAdesoes, listarPromocoes, simularAdesao } from '../core/promocoesAdesao';
 
 /**
@@ -158,6 +158,9 @@ export async function promocoesRoutes(app: FastifyInstance): Promise<void> {
 
   /** v64: adesao automatica. Regras, ultimas rodadas e a conta de "quanto teria ganhado" no modo simular. */
   app.get('/api/promocoes/auto', async () => obterAuto());
+
+  /** v115: previa da proxima rodada, anuncio por anuncio (o que entra e por que o resto fica de fora). Nao toca no ML. */
+  app.get('/api/promocoes/auto/previa', async () => previaAuto());
 
   /** v64: liga/desliga e regras. Corpo: { simular: bool, ligado: bool, ganhoMinimo, aceitarComDesconto, margemMinimaPct, relampago, maxPorRodada } */
   app.post('/api/promocoes/auto', async (req) => {

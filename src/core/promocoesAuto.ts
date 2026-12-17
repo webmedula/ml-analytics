@@ -3,7 +3,9 @@ import path from 'node:path';
 import { config } from '../config';
 import { logger } from '../logger';
 import { getMlAuthStatus } from '../ml/mlOauthClient';
-import { comLucro, getFichas, type LucroDaPromocao } from './lucro';
+import { comLucro, getFichas, lucroDaPromocao, type Fichas, type LucroDaPromocao } from './lucro';
+import { getFreteGratis, getItemsAttributes, getSaleFee } from '../ml/mlClient';
+import { freteNoEnvioDoComprador } from './freteVendedor';
 import { aoTerminarVarredura, chaveDaPromocao, getPromocoes, type LinhaPromocao } from './promocoes';
 import { AdesaoBloqueada, aderir, MODO_DO_TIPO, sairDaPromocao, simularAdesao } from './promocoesAdesao';
 import { diaBrasilia, paraIso } from './promocoesAcompanhamento';
@@ -61,6 +63,7 @@ export interface RegrasAuto {
    * prejuizo, desconto ate `descontoMaxPct` do preco de hoje e, com custo no Tiny, lucro >= margemMinimaPct.
    */
   semPromocao: boolean;
+  /** v88/v115: desconto maximo, sobre o preco de hoje, para entrar em anuncio sem promocao nas datas */
   descontoMaxPct: number;
   /** v114: sair da promocao ativa quando ele ja esta numa que paga mais (ver escolherSaidas) */
   sairDaAnterior: boolean;
@@ -74,23 +77,12 @@ export const REGRAS_PADRAO: RegrasAuto = {
   margemMinimaPct: 15,
   relampago: true,
   maxPorRodada: 20,
-  semPromocao: false,
+  semPromocao: true,
   descontoMaxPct: 15,
   sairDaAnterior: true,
 };
 
 export type Linha = LinhaPromocao & Partial<LucroDaPromocao>;
-
-export interface Escolha {
-  linha: Linha;
-  motivo: string;
-}
-
-export interface Avaliacao {
-  escolhas: Escolha[];
-  /** motivo -> quantos anuncios com proposta ficaram de fora por ele */
-  pulados: Record<string, number>;
-}
 
 const brl = (v: number) => 'R$ ' + v.toFixed(2).replace('.', ',');
 const ehRelampago = (tipo: string) => /LIGHTNING|DOD/.test(tipo);
@@ -158,10 +150,85 @@ function motivoDaRelampago(l: Linha): string {
   return `relampago: entra sempre, em paralelo com as outras promocoes${conta}`;
 }
 
+/** v115: o que a venda deixa no bolso: lucro (com custo no Tiny) ou, sem custo, o "voce recebe". */
+export function valorDaVenda(l: Pick<Linha, 'lucroPorVenda' | 'voceRecebe'>): number | null {
+  return l.lucroPorVenda ?? l.voceRecebe ?? null;
+}
+
+/** v115: os periodos se encontram? Sem data, conta como se encontrassem (o lado seguro). PURA. */
+export function sobrepoe(a: { inicio: string | null; fim: string | null }, b: { inicio: string | null; fim: string | null }): boolean {
+  const t = (v: string | null, padrao: number) => {
+    const ms = Date.parse(paraIso(v) ?? '');
+    return Number.isFinite(ms) ? ms : padrao;
+  };
+  return t(a.inicio, -Infinity) < t(b.fim, Infinity) && t(b.inicio, -Infinity) < t(a.fim, Infinity);
+}
+
+/** v115: mais lucro por venda primeiro; empate: a que recebe mais, depois a que dura mais. PURA. */
+export function melhorPrimeiro(a: Linha, b: Linha): number {
+  const fim = (l: Linha) => Date.parse(paraIso(l.fim) ?? '') || 0;
+  return (
+    (valorDaVenda(b) ?? -Infinity) - (valorDaVenda(a) ?? -Infinity) ||
+    (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity) ||
+    (b.voceRecebe ?? -Infinity) - (a.voceRecebe ?? -Infinity) ||
+    fim(b) - fim(a)
+  );
+}
+
+/** Qual regra deixou a proposta entrar (para refazer a conta no preco exato do ML com a mesma regra). */
+export type Caminho = 'ganho' | 'semPromocao' | 'relampago';
+
+export interface Escolha {
+  linha: Linha;
+  motivo: string;
+  caminho?: Caminho;
+}
+
+/** v115: o que a regra decidiu para cada proposta (a previa do painel). */
+export interface DecisaoDaProposta {
+  linha: Linha;
+  entra: boolean;
+  motivo: string;
+}
+
+export interface Avaliacao {
+  escolhas: Escolha[];
+  /** motivo -> quantos anuncios com proposta ficaram de fora por ele */
+  pulados: Record<string, number>;
+  /** v115: cada proposta, com o que a regra decidiu e por que */
+  porProposta: DecisaoDaProposta[];
+}
+
 /**
- * Escolhe o que aderir. PURA. Uma proposta por anuncio (a de maior ganho por venda): o ML aplica o
- * menor preco entre as promocoes, entao entrar em duas so faria valer a pior para o vendedor.
- * Excecao (v113): as relampago do anuncio entram todas, alem dessa (ver motivoParaPularRelampago).
+ * v115: a regra de uma proposta que NAO e relampago, ou o motivo de ficar de fora. PURA.
+ * `semPromocaoNoPeriodo`: nenhuma promocao ativa do anuncio vale nas datas dela. Ai ela pode entrar
+ * mesmo reduzindo o que ele recebe hoje (com o desconto maximo e a margem minima das regras).
+ * Sempre ligado desde a v115 (decisao do vendedor, 2026-12-17): a chave `semPromocao` nao vale mais.
+ */
+export function regraDaProposta(l: Linha, r: RegrasAuto, semPromocaoNoPeriodo: boolean): { caminho: Caminho; motivo: string } | { pular: string } {
+  const m = motivoParaPular(l, r);
+  if (!m) return { caminho: 'ganho', motivo: motivoParaAderir(l) };
+  if (semPromocaoNoPeriodo && /reduz|ganho abaixo|margem minima|custo cadastrado/.test(m)) {
+    const s = motivoParaPularSemPromocao(l, r);
+    if (!s) {
+      const d = descontoPct(l);
+      const lucro = l.lucroPorVenda != null ? `, lucro ${brl(l.lucroPorVenda)}` : '';
+      return { caminho: 'semPromocao', motivo: `anuncio sem promocao nessas datas: a de maior lucro entre as propostas (recebe ${brl(l.voceRecebe ?? 0)}${lucro}${d != null ? `, ${d.toFixed(0)}% de desconto` : ''})` };
+    }
+    return { pular: s };
+  }
+  return { pular: m };
+}
+
+/**
+ * Escolhe o que aderir. PURA.
+ * v115 (pedido do vendedor, 2026-12-17, igual ao FlashPromo): por anuncio, as propostas vao da de
+ * MAIOR LUCRO por venda (sem custo: a que recebe mais) para a pior. A melhor que passa nas regras
+ * entra; uma pior so entra se as datas dela nao se encontram com as de uma melhor que o anuncio ja
+ * tem (ativa, programada ou escolhida agora): com as duas valendo, o ML fica com uma so e o vendedor
+ * pode acabar na pior. Programada so barra as propostas das datas dela que pagam menos (antes barrava
+ * o anuncio inteiro).
+ * Excecao (v113): as relampago do anuncio entram todas, alem dessas (ver motivoParaPularRelampago).
  * `evitar`: chaves que o ML recusou ha pouco (nao insiste toda rodada).
  */
 export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<string> = new Set()): Avaliacao {
@@ -172,58 +239,75 @@ export function escolherAdesoes(linhas: Linha[], r: RegrasAuto, evitar: Set<stri
   }
   const escolhas: Escolha[] = [];
   const pulados: Record<string, number> = {};
+  const porProposta: DecisaoDaProposta[] = [];
   const pular = (m: string) => (pulados[m] = (pulados[m] ?? 0) + 1);
   for (const todas of porItem.values()) {
     // v113: relampago corre em paralelo: entra sempre (regra propria) e sai da conta das outras.
     for (const l of todas) {
       if (l.situacao !== 'proposta' || !ehRelampago(l.tipo)) continue;
       const m = evitar.has(chaveDaPromocao(l.itemId, l)) ? 'o ML recusou ha pouco' : motivoParaPularRelampago(l, r);
-      if (m) pular(m);
-      else escolhas.push({ linha: l, motivo: motivoDaRelampago(l) });
+      if (m) {
+        pular(m);
+        porProposta.push({ linha: l, entra: false, motivo: m });
+      } else {
+        const motivo = motivoDaRelampago(l);
+        escolhas.push({ linha: l, motivo, caminho: 'relampago' });
+        porProposta.push({ linha: l, entra: true, motivo });
+      }
     }
     const ls = todas.filter((l) => !ehRelampago(l.tipo));
     const propostas = ls.filter((l) => l.situacao === 'proposta');
     if (!propostas.length) continue;
-    if (ls.some((l) => l.situacao === 'programada')) {
-      pular('ja tem promocao programada');
-      continue;
-    }
-    const boas: Linha[] = [];
-    const motivos: string[] = [];
+    const ativas = ls.filter((l) => l.situacao === 'ativa');
+    /** o que o anuncio ja tem (ou acabou de ganhar nesta rodada), com as datas */
+    const garantidas: Linha[] = ls.filter((l) => l.situacao === 'ativa' || l.situacao === 'programada');
+
+    const candidatas: Array<{ l: Linha; caminho: Caminho; motivo: string }> = [];
+    const fora: Array<{ l: Linha; motivo: string }> = [];
     for (const l of propostas) {
-      const m = evitar.has(chaveDaPromocao(l.itemId, l)) ? 'o ML recusou ha pouco' : motivoParaPular(l, r);
-      if (m) motivos.push(m);
-      else boas.push(l);
-    }
-    if (!boas.length && r.semPromocao && !ls.some((l) => l.situacao === 'ativa')) {
-      // v88: anuncio sem nenhuma promocao: entra na que deixa ele recebendo mais (menor perda).
-      const sem = propostas.filter((l) => !evitar.has(chaveDaPromocao(l.itemId, l)) && !motivoParaPularSemPromocao(l, r));
-      if (sem.length) {
-        sem.sort((a, b) => (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity) || (Date.parse(b.fim ?? '') || 0) - (Date.parse(a.fim ?? '') || 0));
-        const l = sem[0];
-        const d = descontoPct(l);
-        escolhas.push({ linha: l, motivo: `anuncio sem promocao: a que mais rende entre as propostas (recebe ${brl(l.voceRecebe ?? 0)}${d != null ? `, ${d.toFixed(0)}% de desconto` : ''})` });
+      if (evitar.has(chaveDaPromocao(l.itemId, l))) {
+        fora.push({ l, motivo: 'o ML recusou ha pouco' });
         continue;
       }
-      const m = propostas.map((l) => motivoParaPularSemPromocao(l, r)).find((x) => x && x.startsWith('sem promocao'));
-      if (m) {
-        pular(m);
+      const semPromocaoNoPeriodo = !ativas.some((a) => sobrepoe(a, l));
+      const x = regraDaProposta(l, r, semPromocaoNoPeriodo);
+      if ('pular' in x) fora.push({ l, motivo: x.pular });
+      else candidatas.push({ l, ...x });
+    }
+    candidatas.sort((a, b) => melhorPrimeiro(a.l, b.l));
+    let entrouAlguma = false;
+    for (const c of candidatas) {
+      const v = valorDaVenda(c.l);
+      const barra = garantidas.find((g) => {
+        if (!sobrepoe(g, c.l)) return false;
+        const vg = valorDaVenda(g);
+        return vg == null || v == null || vg >= v - 0.005;
+      });
+      if (barra) {
+        const vg = valorDaVenda(barra);
+        const motivo =
+          barra.situacao === 'programada' && vg == null
+            ? 'ja tem promocao programada'
+            : `o anuncio ja tem uma opcao melhor nas mesmas datas (${barra.nome || barra.rotulo}${vg != null ? `, ${brl(vg)} por venda` : ''})`;
+        fora.push({ l: c.l, motivo });
         continue;
       }
+      escolhas.push({ linha: c.l, motivo: c.motivo, caminho: c.caminho });
+      porProposta.push({ linha: c.l, entra: true, motivo: c.motivo });
+      garantidas.push(c.l);
+      entrouAlguma = true;
     }
-    if (!boas.length) {
-      // o motivo da proposta "mais perto" de passar: a de maior ganho
-      const melhor = [...propostas].sort((a, b) => (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity))[0];
-      pular(motivos[propostas.indexOf(melhor)] ?? motivos[0]);
-      continue;
+    for (const f of fora) porProposta.push({ linha: f.l, entra: false, motivo: f.motivo });
+    if (!entrouAlguma) {
+      // o motivo da proposta "mais perto" de passar: a de maior lucro
+      const melhor = [...fora].sort((a, b) => melhorPrimeiro(a.l, b.l))[0];
+      if (melhor) pular(melhor.motivo);
     }
-    boas.sort((a, b) => (b.diferencaPorVenda ?? -Infinity) - (a.diferencaPorVenda ?? -Infinity) || (b.lucroPorVenda ?? -Infinity) - (a.lucroPorVenda ?? -Infinity));
-    escolhas.push({ linha: boas[0], motivo: motivoParaAderir(boas[0]) });
   }
   // relampago primeiro (entra sempre, e o teto por rodada nao deve corta-la); depois o maior ganho
   const rel = (e: Escolha) => (ehRelampago(e.linha.tipo) ? 0 : 1);
   escolhas.sort((a, b) => rel(a) - rel(b) || (b.linha.diferencaPorVenda ?? 0) - (a.linha.diferencaPorVenda ?? 0));
-  return { escolhas, pulados };
+  return { escolhas, pulados, porProposta };
 }
 
 /**
@@ -281,7 +365,7 @@ export function validarRegras(entrada: any, atual: RegrasAuto = REGRAS_PADRAO): 
     margemMinimaPct: n(e.margemMinimaPct, atual.margemMinimaPct, 1, 90),
     relampago: typeof e.relampago === 'boolean' ? e.relampago : atual.relampago,
     maxPorRodada: Math.trunc(n(e.maxPorRodada, atual.maxPorRodada, 1, 100)),
-    semPromocao: typeof e.semPromocao === 'boolean' ? e.semPromocao : atual.semPromocao ?? false,
+    semPromocao: true, // v115: sempre ligado
     descontoMaxPct: n(e.descontoMaxPct, atual.descontoMaxPct ?? 15, 1, 90),
     sairDaAnterior: typeof e.sairDaAnterior === 'boolean' ? e.sairDaAnterior : atual.sairDaAnterior ?? true,
   };
@@ -535,6 +619,131 @@ export function recusadasRecentes(rodadas: RodadaAuto[], agoraMs: number, horas 
   return s;
 }
 
+// ------------------------------------------------------------------ conta no preco exato do ML
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * v115: refaz o "voce recebe", o ganho contra hoje e o lucro de uma proposta num outro preco (o que o
+ * ML vai aplicar de fato), com a tarifa e o frete nesse preco. PURA.
+ */
+export function contaNoPreco(l: Linha, preco: number, tarifa: number, frete: number, fichas: Fichas | null): Linha {
+  const voceRecebe = r2(preco + (l.mlBanca ?? 0) - tarifa - frete);
+  const base = l.precoOriginal ?? l.precoAtual;
+  const nova = {
+    ...l,
+    precoProposto: preco,
+    voceRecebe,
+    diferencaPorVenda: l.voceRecebeHoje != null ? r2(voceRecebe - l.voceRecebeHoje) : null,
+    descontoPercentual: base ? r2((1 - preco / base) * 100) : l.descontoPercentual,
+    semEfeito: l.precoAtual != null && preco > l.precoAtual + 0.005,
+  };
+  return { ...nova, ...lucroDaPromocao(nova, fichas) };
+}
+
+/** v115: busca no ML a tarifa e o frete no preco novo. null quando o ML nao responde (nao chuta). */
+async function refazerContaNoMl(l: Linha, preco: number): Promise<Linha | null> {
+  const [item] = await getItemsAttributes([l.itemId]).catch(() => []);
+  if (!item?.listing_type_id) return null;
+  const tarifa = await getSaleFee(l.itemId.slice(0, 3), preco, item.listing_type_id, item.category_id).catch(() => null);
+  if (tarifa == null) return null;
+  let frete: number;
+  if (item.shipping?.free_shipping) {
+    const f = await getFreteGratis(item, preco).catch(() => null);
+    if (f == null) return null;
+    frete = f;
+  } else frete = freteNoEnvioDoComprador(item.id).valor;
+  return contaNoPreco(l, preco, tarifa, frete, getFichas());
+}
+
+/**
+ * v115: a proposta refeita no preco do ML ainda passa na regra pela qual foi escolhida, e nenhuma
+ * promocao que o anuncio ja tem nas mesmas datas paga mais? Devolve o motivo de ficar de fora, ou null. PURA.
+ */
+export function motivoNoPrecoDoMl(l: Linha, caminho: Caminho | undefined, r: RegrasAuto, linhasDoAnuncio: Linha[]): string | null {
+  if (caminho === 'relampago') return motivoParaPularRelampago(l, r);
+  const x = regraDaProposta(l, r, caminho === 'semPromocao');
+  if ('pular' in x) return x.pular;
+  const v = valorDaVenda(l);
+  const melhor = linhasDoAnuncio.find(
+    (g) => (g.situacao === 'ativa' || g.situacao === 'programada') && !ehRelampago(g.tipo) && sobrepoe(g, l) && (valorDaVenda(g) == null || v == null || valorDaVenda(g)! >= v - 0.005),
+  );
+  return melhor ? `o anuncio ja tem uma opcao melhor nas mesmas datas (${melhor.nome || melhor.rotulo})` : null;
+}
+
+// ------------------------------------------------------------------ previa (v115)
+
+export interface PropostaNaPrevia {
+  tipo: string;
+  rotulo: string;
+  nome: string | null;
+  situacao: string;
+  inicio: string | null;
+  fim: string | null;
+  precoProposto: number | null;
+  voceRecebe: number | null;
+  diferencaPorVenda: number | null;
+  lucroPorVenda: number | null;
+  /** entra | fora | ja tem (ativa ou programada) */
+  decisao: 'entra' | 'fora' | 'ja tem';
+  motivo: string | null;
+}
+
+export interface AnuncioNaPrevia {
+  itemId: string;
+  titulo: string | null;
+  precoAtual: number | null;
+  voceRecebeHoje: number | null;
+  entram: number;
+  linhas: PropostaNaPrevia[];
+}
+
+/**
+ * v115: o que a proxima rodada faria, anuncio por anuncio, sem tocar no ML: quais propostas entram e
+ * por que cada uma das outras fica de fora. Usa a ultima varredura e as regras salvas. PURA.
+ */
+export function montarPrevia(linhas: Linha[], r: RegrasAuto, evitar: Set<string> = new Set()): AnuncioNaPrevia[] {
+  const { porProposta } = escolherAdesoes(linhas, r, evitar);
+  const decisao = new Map(porProposta.map((p) => [chaveDaPromocao(p.linha.itemId, p.linha), p]));
+  const porItem = new Map<string, Linha[]>();
+  for (const l of linhas) porItem.set(l.itemId, [...(porItem.get(l.itemId) ?? []), l]);
+  const out: AnuncioNaPrevia[] = [];
+  for (const ls of porItem.values()) {
+    if (!ls.some((l) => l.situacao === 'proposta')) continue;
+    const linhasDaPrevia: PropostaNaPrevia[] = ls
+      .filter((l) => l.situacao === 'proposta' || l.situacao === 'ativa' || l.situacao === 'programada')
+      .map((l) => {
+        const d = decisao.get(chaveDaPromocao(l.itemId, l));
+        const ja = l.situacao !== 'proposta';
+        return {
+          tipo: l.tipo, rotulo: l.rotulo, nome: l.nome, situacao: l.situacao, inicio: l.inicio, fim: l.fim,
+          precoProposto: l.precoProposto, voceRecebe: l.voceRecebe, diferencaPorVenda: l.diferencaPorVenda, lucroPorVenda: l.lucroPorVenda ?? null,
+          decisao: ja ? 'ja tem' : d?.entra ? 'entra' : 'fora',
+          motivo: ja ? null : d?.motivo ?? motivoParaPular(l, r) ?? 'fora da regra',
+        } as PropostaNaPrevia;
+      })
+      .sort((a, b) => (b.lucroPorVenda ?? b.voceRecebe ?? -Infinity) - (a.lucroPorVenda ?? a.voceRecebe ?? -Infinity));
+    out.push({
+      itemId: ls[0].itemId,
+      titulo: ls[0].titulo,
+      precoAtual: ls[0].precoAtual,
+      voceRecebeHoje: ls.find((l) => l.situacao === 'proposta')?.voceRecebeHoje ?? null,
+      entram: linhasDaPrevia.filter((l) => l.decisao === 'entra').length,
+      linhas: linhasDaPrevia,
+    });
+  }
+  out.sort((a, b) => b.entram - a.entram || (a.titulo ?? '').localeCompare(b.titulo ?? ''));
+  return out;
+}
+
+export function previaAuto() {
+  const estado = lerEstado();
+  const cache = getPromocoes();
+  if (!cache) return { varreduraEm: null, anuncios: [] as AnuncioNaPrevia[], aviso: 'Ainda nao ha varredura de promocoes.' };
+  const anuncios = montarPrevia(comLucro(cache.itens, getFichas()), estado.regras, recusadasRecentes(estado.rodadas, Date.now()));
+  return { varreduraEm: cache.atualizadoEm, anuncios, aviso: null };
+}
+
 // ------------------------------------------------------------------ rodada
 
 let emAndamento: Promise<RodadaAuto | null> | null = null;
@@ -584,7 +793,7 @@ async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | n
 
   const simuladasAgora: Array<{ d: DecisaoAuto; l: Linha }> = [];
   // A simulacao anota tudo (sem teto: nada e escrito no ML); a adesao de verdade respeita o teto.
-  for (const [i, { linha: l, motivo }] of escolhas.entries()) {
+  for (const [i, { linha: l, motivo, caminho }] of escolhas.entries()) {
     if (!r.simular && i >= r.maxPorRodada) break;
     const d: DecisaoAuto = {
       itemId: l.itemId,
@@ -616,14 +825,27 @@ async function executar(gatilho: 'varredura' | 'manual'): Promise<RodadaAuto | n
       const modo = MODO_DO_TIPO[l.tipo];
       const comPreco = modo === 'preco' || modo === 'preco_e_estoque';
       const sim = await simularAdesao(l.itemId, { promocaoId: l.promocaoId, tipo: l.tipo, preco: comPreco ? l.precoProposto : null });
-      // O ML pode ter mudado a oferta desde a varredura: preco mais baixo = menos para o vendedor.
-      if (sim.precoFinal != null && l.precoProposto != null && sim.precoFinal < l.precoProposto - 0.01) {
-        d.detalhe = `o preco no ML mudou para ${brl(sim.precoFinal)} desde a varredura; fica para a proxima conta`;
-        continue;
+      // v115: o ML vai aplicar outro preco (mudou desde a varredura, ou a oferta pronta nao e o teto da
+      // faixa): refaz tarifa, frete e lucro nesse preco e confere a regra de novo, em vez de so pular.
+      if (sim.precoFinal != null && l.precoProposto != null && Math.abs(sim.precoFinal - l.precoProposto) >= 0.015) {
+        const refeita = await refazerContaNoMl(l, sim.precoFinal);
+        if (!refeita) {
+          d.detalhe = `o preco no ML e ${brl(sim.precoFinal)} (a varredura tinha ${brl(l.precoProposto)}) e o ML nao deu a tarifa ou o frete nele; fica para a proxima`;
+          continue;
+        }
+        const m = motivoNoPrecoDoMl(refeita, caminho, r, linhas.filter((x) => x.itemId === l.itemId));
+        d.precoProposto = refeita.precoProposto;
+        d.diferencaPorVenda = refeita.diferencaPorVenda;
+        d.lucroPorVenda = refeita.lucroPorVenda ?? null;
+        if (m) {
+          d.detalhe = `no preco que o ML vai aplicar (${brl(sim.precoFinal)}): ${m}`;
+          continue;
+        }
+        d.detalhe = `conta refeita no preco do ML (${brl(sim.precoFinal)}; a varredura tinha ${brl(l.precoProposto)})`;
       }
       const res = await aderir(sim.token, 'automatico');
       d.acao = res.status === 'sucesso' ? 'aderiu' : 'recusada';
-      d.detalhe = res.status === 'sucesso' ? null : res.erro;
+      d.detalhe = res.status === 'sucesso' ? d.detalhe : res.erro;
     } catch (err: any) {
       d.acao = 'pulou';
       d.detalhe = err instanceof AdesaoBloqueada ? err.message : `erro: ${err?.message || err}`;

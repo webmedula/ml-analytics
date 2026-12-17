@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escolherAdesoes, escolherSaidas, janelaDaSimulada, motivoParaPular, recusadasRecentes, REGRAS_PADRAO, registrarSimuladas, validarRegras, type Linha, type RegrasAuto } from './promocoesAuto';
+import { contaNoPreco, escolherAdesoes, escolherSaidas, montarPrevia, motivoNoPrecoDoMl, sobrepoe, janelaDaSimulada, motivoParaPular, recusadasRecentes, REGRAS_PADRAO, registrarSimuladas, validarRegras, type Linha, type RegrasAuto } from './promocoesAuto';
 
 const regras: RegrasAuto = { ...REGRAS_PADRAO, simular: true };
 let n = 0;
@@ -59,8 +59,9 @@ describe('escolherAdesoes', () => {
       [linha({ situacao: 'programada' }), linha({}), linha({ itemId: 'MLB2', diferencaPorVenda: -1 }), linha({ itemId: 'MLB3', situacao: 'ativa' })],
       regras,
     );
-    expect(escolhas).toHaveLength(0);
-    expect(pulados).toEqual({ 'ja tem promocao programada': 1, 'reduz o que voce recebe': 1 });
+    // v115: MLB2 nao tem promocao nas datas, entao entra na melhor mesmo reduzindo
+    expect(escolhas.map((e) => e.linha.itemId)).toEqual(['MLB2']);
+    expect(pulados).toEqual({ 'ja tem promocao programada': 1 });
   });
   it('nao insiste no que o ML recusou ha pouco', () => {
     const l = linha({ promocaoId: 'P-X' });
@@ -175,8 +176,8 @@ describe('v88: anuncio sem promocao ativa', () => {
   ] as any[];
   const r = { ...REGRAS_PADRAO, ligado: true, semPromocao: true, relampago: false };
 
-  it('desligado: nao entra (reduz o que recebe)', () => {
-    expect(escolherAdesoes(L, { ...r, semPromocao: false }).escolhas).toHaveLength(0);
+  it('v115: vale sempre, mesmo com a chave antiga desligada', () => {
+    expect(escolherAdesoes(L, { ...r, semPromocao: false }).escolhas.map((e) => e.linha.promocaoId)).toEqual(['P-LIQ']);
   });
   it('ligado: entra na que deixa recebendo mais; empate vai para a que dura mais', () => {
     const { escolhas } = escolherAdesoes(L, r);
@@ -192,5 +193,86 @@ describe('v88: anuncio sem promocao ativa', () => {
     const comCusto = L.map((l) => ({ ...l, lucroPorVenda: 10 }));
     expect(escolherAdesoes(comCusto, r).escolhas).toHaveLength(0);
     expect(escolherAdesoes(L.map((l) => ({ ...l, daPrejuizo: true })), r).escolhas).toHaveLength(0);
+  });
+});
+
+describe('v115: a de maior lucro por anuncio, igual ao FlashPromo', () => {
+  // Caso real (print de 2026-12-17): Par Lanterna Traseira Guerra Led, MLB3616985151, a R$ 229,99 sem
+  // promocao. Entrou na oferta do dia (relampago, R$ 155,11) e deixou de fora as que pagam ~R$ 165.
+  const base = { itemId: 'MLB3616985151', titulo: 'Par Lanterna Traseira Guerra Led', statusAnuncio: 'active', precoAtual: 229.99, voceRecebeHoje: 176.5, semEfeito: false, ofertaId: null, situacao: 'proposta' } as any;
+  const p = (o: any) => ({ ...base, ...o, diferencaPorVenda: Math.round((o.voceRecebe - 176.5) * 100) / 100 });
+  const print = [
+    p({ tipo: 'SMART', promocaoId: 'EXP', nome: 'Nova proposta para ganhar exposicao', precoProposto: 216.09, voceRecebe: 164.78, inicio: '2026-12-14T00:00:00', fim: '2027-01-11T23:59:59' }),
+    p({ tipo: 'SMART', promocaoId: 'TAR1', nome: 'Com reducao de tarifas', precoProposto: 217.11, voceRecebe: 165.61, inicio: '2026-12-01T00:00:00', fim: '2027-01-04T23:59:59' }),
+    p({ tipo: 'SMART', promocaoId: 'TAR2', nome: 'Com reducao de tarifas', precoProposto: 217.11, voceRecebe: 165.53, inicio: '2026-12-01T00:00:00', fim: '2027-01-04T23:59:59' }),
+    p({ tipo: 'DOD', promocaoId: 'DOD', nome: 'Oferta do dia', situacao: 'programada', precoProposto: 207, voceRecebe: 155.11, inicio: '2026-12-24T00:00:00', fim: '2026-12-24T23:59:59' }),
+    p({ tipo: 'DEAL', promocaoId: 'MELHOR', nome: 'O melhor de todos os dias', precoProposto: 218.49, voceRecebe: 165.22, inicio: '2026-12-21T00:00:00', fim: '2027-01-11T23:59:59' }),
+    p({ tipo: 'SELLER_CAMPAIGN', promocaoId: 'DEZ', nome: 'DEZEMBRO', precoProposto: 218.49, voceRecebe: 165.22, inicio: '2026-12-08T00:00:00', fim: '2027-01-07T23:59:59' }),
+  ];
+  const r = { ...REGRAS_PADRAO, ligado: true };
+
+  it('entra na que paga mais (reducao de tarifas, R$ 165,61); as outras das mesmas datas ficam de fora com o motivo', () => {
+    const a = escolherAdesoes(print, r);
+    expect(a.escolhas.map((e) => e.linha.promocaoId)).toEqual(['TAR1']);
+    expect(a.escolhas[0].caminho).toBe('semPromocao');
+    const fora = a.porProposta.filter((x) => !x.entra);
+    expect(fora.map((x) => x.linha.promocaoId).sort()).toEqual(['DEZ', 'EXP', 'MELHOR', 'TAR2']);
+    expect(fora.every((x) => /opcao melhor nas mesmas datas \(Com reducao de tarifas/.test(x.motivo))).toBe(true);
+  });
+  it('com custo no Tiny, decide pelo lucro', () => {
+    const comLucro = print.map((l) => ({ ...l, lucroPorVenda: l.promocaoId === 'DEZ' ? 60 : 40 }));
+    expect(escolherAdesoes(comLucro, r).escolhas.map((e) => e.linha.promocaoId)).toEqual(['DEZ']);
+  });
+  it('uma pior entra em datas sem uma melhor valendo', () => {
+    const a = escolherAdesoes(
+      [
+        p({ tipo: 'SMART', promocaoId: 'A', precoProposto: 217, voceRecebe: 166, inicio: '2026-12-01T00:00:00', fim: '2026-12-10T23:59:59' }),
+        p({ tipo: 'DEAL', promocaoId: 'B', precoProposto: 210, voceRecebe: 160, inicio: '2026-12-15T00:00:00', fim: '2026-12-31T23:59:59' }),
+      ],
+      r,
+    );
+    expect(a.escolhas.map((e) => e.linha.promocaoId).sort()).toEqual(['A', 'B']);
+  });
+  it('programada so barra as das datas dela que pagam menos', () => {
+    const prog = p({ tipo: 'SMART', promocaoId: 'PG', situacao: 'programada', precoProposto: 214, voceRecebe: 162, inicio: '2026-12-20T00:00:00', fim: '2026-12-31T23:59:59' });
+    const melhor = p({ tipo: 'DEAL', promocaoId: 'M', precoProposto: 217, voceRecebe: 166, inicio: '2026-12-18T00:00:00', fim: '2027-01-05T23:59:59' });
+    const pior = p({ tipo: 'DEAL', promocaoId: 'W', precoProposto: 205, voceRecebe: 158, inicio: '2026-12-22T00:00:00', fim: '2026-12-28T23:59:59' });
+    expect(escolherAdesoes([prog, melhor], r).escolhas.map((e) => e.linha.promocaoId)).toEqual(['M']);
+    const b = escolherAdesoes([prog, pior], r);
+    expect(b.escolhas).toHaveLength(0);
+    expect(b.porProposta[0].motivo).toMatch(/opcao melhor/);
+  });
+  it('promocao ativa nas datas: so entra o que paga mais que ela', () => {
+    const ativa = p({ tipo: 'SMART', promocaoId: 'AT', situacao: 'ativa', precoProposto: 216, voceRecebe: 165.4, inicio: '2026-12-01T00:00:00', fim: '2026-12-31T23:59:59' });
+    const linhas = [ativa, ...print.filter((l) => l.situacao === 'proposta')].map((l: any) => ({ ...l, diferencaPorVenda: l.situacao === 'ativa' ? 0 : Math.round((l.voceRecebe - 165.4) * 100) / 100 }));
+    const a = escolherAdesoes(linhas, { ...r, ganhoMinimo: 0.1 });
+    expect(a.escolhas.map((e) => e.linha.promocaoId)).toEqual(['TAR1']);
+    expect(a.escolhas[0].caminho).toBe('ganho');
+  });
+  it('a previa mostra o que entra, o que fica de fora e o que ja participa', () => {
+    const [an] = montarPrevia(print, r);
+    expect(an.entram).toBe(1);
+    expect(an.linhas[0]).toMatchObject({ decisao: 'entra' });
+    expect(an.linhas.find((l) => l.tipo === 'DOD')).toMatchObject({ decisao: 'ja tem' });
+  });
+  it('datas sem fuso sao de Brasilia; sem data conta como sobreposta', () => {
+    expect(sobrepoe({ inicio: '2026-12-01T00:00:00', fim: '2026-12-10T23:59:59' }, { inicio: '2026-12-11T00:00:00', fim: null })).toBe(false);
+    expect(sobrepoe({ inicio: null, fim: null }, { inicio: '2027-01-01T00:00:00', fim: null })).toBe(true);
+  });
+});
+
+describe('v115: conta refeita no preco que o ML vai aplicar', () => {
+  const l = { itemId: 'MLB1', tipo: 'SMART', rotulo: 'Co-participacao', nome: null, situacao: 'proposta', statusAnuncio: 'active', precoAtual: 229.99, precoOriginal: 229.99, voceRecebeHoje: 176.5, mlBanca: 0, precoProposto: 217.11, voceRecebe: 165.61, diferencaPorVenda: -10.89, semEfeito: false, inicio: null, fim: null } as any;
+  const fichas = { porItem: { MLB1: 'SKU1' }, porSku: { SKU1: { custoUnitario: 100, impostoPct: 10 } } } as any;
+  it('refaz recebe, ganho, desconto e lucro no preco novo', () => {
+    const n = contaNoPreco(l, 210, 25.2, 20, fichas);
+    expect(n).toMatchObject({ precoProposto: 210, voceRecebe: 164.8, diferencaPorVenda: -11.7, lucroPorVenda: 43.8 });
+    expect(n.descontoPercentual).toBeCloseTo(8.69, 2);
+  });
+  it('confere de novo a regra pela qual entrou', () => {
+    const r = { ...REGRAS_PADRAO, descontoMaxPct: 8 };
+    expect(motivoNoPrecoDoMl(contaNoPreco(l, 217.11, 31.5, 20, fichas), 'semPromocao', r, [])).toBeNull();
+    expect(motivoNoPrecoDoMl(contaNoPreco(l, 200, 24, 20, fichas), 'semPromocao', r, [])).toMatch(/desconto acima/);
+    expect(motivoNoPrecoDoMl(contaNoPreco(l, 120, 15, 20, fichas), 'semPromocao', r, [])).toMatch(/prejuizo/);
   });
 });
