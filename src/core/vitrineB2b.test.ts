@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entradasDoAnuncio, entradasPorVinculo, juntarComVinculos, juntarPorSku, precisaReler, skuDoVinculo } from './vitrineB2b';
+import { entradasDoAnuncio, entradasPorVinculo, juntarComVinculos, juntarPorSku, precisaReler, skuDoUserProduct, skuDoVinculo } from './vitrineB2b';
 
 const fotos = [
   { id: 'A', secure_url: 'https://http2.mlstatic.com/a.jpg' },
@@ -132,5 +132,15 @@ describe('variacoes sem SKU na leitura em lote (v112)', () => {
       ['MCS-ABR2,5X100B', 'Cor: Branco', 1],
       ['MCS-ABR2,5X100P', 'Cor: Preto', 1],
     ]);
+  });
+});
+
+describe('v119: SKU no produto do vendedor (user product)', () => {
+  it('le o SELLER_SKU dos atributos ou os campos de SKU', () => {
+    expect(skuDoUserProduct({ attributes: [{ id: 'COLOR', value_name: 'Branco' }, { id: 'SELLER_SKU', value_name: ' 100-ENV-1 ' }] })).toBe('100-ENV-1');
+    expect(skuDoUserProduct({ attributes: [{ id: 'SELLER_SKU', values: [{ name: 'A1' }] }] })).toBe('A1');
+    expect(skuDoUserProduct({ seller_custom_field: 'B2' })).toBe('B2');
+    expect(skuDoUserProduct({ attributes: [] })).toBeNull();
+    expect(skuDoUserProduct(null)).toBeNull();
   });
 });

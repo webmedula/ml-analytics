@@ -238,6 +238,17 @@ export function precisaReler(item: any): boolean {
 }
 
 /**
+ * v119: SKU guardado no "produto do vendedor" (user product) do ML. Nos anuncios do modelo novo (uma familia
+ * com um anuncio por medida/cor, como os envelopes) o SKU pode ficar so ali, e nao no anuncio. Funcao pura.
+ */
+export function skuDoUserProduct(up: any): string | null {
+  if (!up || typeof up !== 'object') return null;
+  const attrs: any[] = Array.isArray(up.attributes) ? up.attributes : [];
+  const a = attrs.find((x) => x?.id === 'SELLER_SKU');
+  return texto(a?.value_name ?? a?.values?.[0]?.name) ?? texto(up.seller_custom_field) ?? texto(up.seller_sku) ?? texto(up.sku);
+}
+
+/**
  * v112: rele um por um os anuncios com variacao sem SKU, pedindo os atributos das variacoes. Sem isso o
  * produto de cada cor (SKU da variacao) nao casava com o anuncio e ficava sem foto no site.
  */
@@ -257,6 +268,16 @@ async function completarVariacoes(corpos: any[]): Promise<number> {
           pictures: Array.isArray(completo.pictures) && completo.pictures.length ? completo.pictures : item.pictures,
         };
         relidos++;
+        // v119: ainda sem SKU e sem variacoes: procura no produto do vendedor (user product) do anuncio.
+        const upId = texto(completo.user_product_id);
+        if (upId && precisaReler(corpos[i]) && !(Array.isArray(corpos[i].variations) && corpos[i].variations.length)) {
+          try {
+            const sku = skuDoUserProduct(await mlGet<any>(`/user-products/${encodeURIComponent(upId)}`));
+            if (sku) corpos[i] = { ...corpos[i], attributes: [...(corpos[i].attributes ?? []), { id: 'SELLER_SKU', value_name: sku }] };
+          } catch (err) {
+            logger.warn(`[VITRINE B2B] produto do vendedor ${upId} de ${item.id}: ${(err as Error).message}`);
+          }
+        }
       }
     } catch (err) {
       logger.warn(`[VITRINE B2B] variacoes de ${item.id}: ${(err as Error).message}`);
@@ -320,4 +341,42 @@ export async function anunciosParaVitrine(forcar = false): Promise<Resultado> {
 export async function descricaoDoAnuncio(itemId: string): Promise<string | null> {
   const d = await mlGet<{ plain_text?: string; text?: string }>(`/items/${encodeURIComponent(itemId)}/description`);
   return texto(d?.plain_text) ?? texto(d?.text);
+}
+
+/**
+ * v119: raio-x de UM anuncio, para entender por que ele aparece "sem SKU": onde o ML guarda o SKU, as
+ * variacoes e o produto do vendedor (user product). Somente leitura.
+ */
+export async function raioXDoAnuncio(itemId: string): Promise<Record<string, unknown>> {
+  const item = await mlGet<any>(`/items/${encodeURIComponent(itemId)}?include_attributes=all`);
+  const comSku = (lista: any) => (Array.isArray(lista) ? lista : []).filter((a: any) => /sku|gtin|ean|part_number|mpn/i.test(`${a?.id ?? ''} ${a?.name ?? ''}`)).map((a: any) => ({ id: a?.id, nome: a?.name, valor: a?.value_name ?? null }));
+  const upId = texto(item?.user_product_id);
+  let produtoDoVendedor: Record<string, unknown> | null = null;
+  if (upId) {
+    try {
+      const up = await mlGet<any>(`/user-products/${encodeURIComponent(upId)}`);
+      produtoDoVendedor = { id: upId, nome: up?.name ?? null, sku: skuDoUserProduct(up), atributosDeCodigo: comSku(up?.attributes) };
+    } catch (err) {
+      produtoDoVendedor = { id: upId, erro: (err as Error).message };
+    }
+  }
+  const vinculos = (() => {
+    try {
+      return obterVinculos();
+    } catch {
+      return {} as Record<string, VinculoTiny>;
+    }
+  })();
+  return {
+    itemId,
+    titulo: item?.title ?? null,
+    status: item?.status ?? null,
+    familia: item?.family_name ?? null,
+    skuEncontrado: extrairSku(item).sku,
+    seller_custom_field: item?.seller_custom_field ?? null,
+    atributosDeCodigo: comSku(item?.attributes),
+    variacoes: (Array.isArray(item?.variations) ? item.variations : []).map((v: any) => ({ id: v?.id, sku: skuDe(v), combinacao: (v?.attribute_combinations ?? []).map((c: any) => c?.value_name).join(', ') })),
+    produtoDoVendedor,
+    ligadoNoTiny: vinculos[itemId] ?? null,
+  };
 }

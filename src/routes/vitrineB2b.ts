@@ -1,11 +1,12 @@
 import { FastifyInstance } from 'fastify';
-import { anunciosParaVitrine, descricaoDoAnuncio } from '../core/vitrineB2b';
+import { anunciosParaVitrine, descricaoDoAnuncio, raioXDoAnuncio } from '../core/vitrineB2b';
 
 /**
  * v68: conteudo dos anuncios para o portal de atacado (mcs-b2b). Somente leitura no ML.
  * - GET /api/vitrine-b2b/anuncios[?fresco=1]: uma entrada por SKU com fotos e arvore de categoria.
  * - GET /api/vitrine-b2b/descricao/:itemId: descricao em texto puro do anuncio.
  * - /debug/vitrine-b2b?key=: resumo (totais e 5 exemplos) para conferir no navegador.
+ * - v119: /debug/vitrine-b2b/anuncio/:itemId?key=: onde o ML guarda (ou nao) o SKU de um anuncio.
  */
 export async function vitrineB2bRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/vitrine-b2b/anuncios', async (req, reply) => {
@@ -29,6 +30,20 @@ export async function vitrineB2bRoutes(app: FastifyInstance): Promise<void> {
       if (err?.status === 404) return { itemId, descricao: null };
       reply.code(502);
       return { mensagem: err?.message || 'Erro ao ler a descricao no Mercado Livre' };
+    }
+  });
+
+  app.get('/debug/vitrine-b2b/anuncio/:itemId', async (req, reply) => {
+    const { itemId } = req.params as { itemId: string };
+    if (!/^[A-Z]{3}\d+$/.test(itemId)) {
+      reply.code(400);
+      return { mensagem: 'Id de anuncio invalido (ex.: MLB7487971444)' };
+    }
+    try {
+      return await raioXDoAnuncio(itemId);
+    } catch (err: any) {
+      reply.code(502);
+      return { mensagem: err?.message || 'Erro ao ler o anuncio no Mercado Livre' };
     }
   });
 
