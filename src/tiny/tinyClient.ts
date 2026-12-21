@@ -173,6 +173,8 @@ export async function procurarSkuNoTiny(sku: string): Promise<{
   custo: number | null;
   situacao?: string | null;
   descricao?: string | null;
+  /** v122: id do produto no Tiny */
+  id?: string | null;
   tentativas: Array<{ parametro: string; resultado: string }>;
 }> {
   const alvo = sku.trim().toUpperCase();
@@ -197,6 +199,7 @@ export async function procurarSkuNoTiny(sku: string): Promise<{
           custo: normalizarProduto(casou).custo,
           situacao: p.situacao ?? null,
           descricao: p.descricao ?? null,
+          id: normalizarProduto(casou).id,
           tentativas,
         };
       }
@@ -532,4 +535,28 @@ export async function amostraAnunciosTiny(): Promise<unknown> {
     await new Promise((res) => setTimeout(res, 200));
   }
   return { ok: Object.values(tentativas).some((t: any) => t.ok), tentativas };
+}
+
+/** v122: historico de custos do produto (aba "custos" do cadastro no Tiny): GET /produtos/{id}/custos. */
+export async function listarCustosDoProduto(id: string | number): Promise<any> {
+  return tinyRequest<any>(`/produtos/${encodeURIComponent(String(id))}/custos?limit=100&offset=0`);
+}
+
+/**
+ * v122: o preco de custo da linha MAIS RECENTE do historico de custos (a de data maior; empate = a ultima da lista),
+ * ignorando linhas com preco zero. Tolerante ao formato. PURA.
+ */
+export function ultimoPrecoDeCusto(resposta: any): { custo: number; data: string | null } | null {
+  const lista: any[] = Array.isArray(resposta?.itens) ? resposta.itens : Array.isArray(resposta?.custos) ? resposta.custos
+    : Array.isArray(resposta?.registros) ? resposta.registros : Array.isArray(resposta) ? resposta : [];
+  let melhor: { custo: number; data: string | null; t: number; i: number } | null = null;
+  lista.forEach((r, i) => {
+    const c = positivo(r?.precoCusto ?? r?.preco_custo ?? r?.custo ?? r?.precos?.precoCusto);
+    if (c == null) return;
+    const d = r?.data ?? r?.dataAlteracao ?? r?.data_alteracao ?? r?.aPartirDe ?? r?.dataInicio ?? r?.dataCriacao ?? null;
+    const t = d ? Date.parse(String(d).length === 10 ? String(d) + 'T00:00:00Z' : String(d).replace(' ', 'T')) : NaN;
+    const tt = Number.isFinite(t) ? t : -Infinity;
+    if (!melhor || tt > melhor.t || (tt === melhor.t && i > melhor.i)) melhor = { custo: c, data: d ? String(d) : null, t: tt, i };
+  });
+  return melhor ? { custo: (melhor as any).custo, data: (melhor as any).data } : null;
 }
