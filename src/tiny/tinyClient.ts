@@ -94,8 +94,8 @@ export function normalizarProduto(bruto: any): ProdutoNormalizado {
   // undefined e virava "sem custo" — bug que sobreviveria calado ate alguem confiar na margem.
   const precos = p.precos ?? {};
   const candidatos = [
-    // v105: o custo medio (o Tiny recalcula a cada compra) vale mais que o preco de custo digitado (decisao do dono, 2026-12-08)
-    p.precoCustoMedio, p.preco_custo_medio, precos.precoCustoMedio, precos.preco_custo_medio,
+    // v120: so o PRECO DE CUSTO (o custo atualizado que ele digita no Tiny). O custo medio nao entra mais na margem
+    // (decisao do dono, 2026-12-21, desfaz a v105); ele continua lido so para a lista de diferencas.
     p.precoCusto, p.preco_custo, p.custo, precos.precoCusto, precos.preco_custo, precos.custo,
   ];
   let custo: number | null = null;

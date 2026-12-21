@@ -32,7 +32,7 @@ const backupKeyEnv = envDeUmDestes(['BACKUP_API_KEY', 'BACKUP_PANEL_API_KEY', 'P
 
 export const config = {
   /** Versao — atualize a cada release. Exibida no cabecalho e em /health, sempre vinda do SERVIDOR. */
-  appVersion: 'analytics v119 (2026-12-18)',
+  appVersion: 'analytics v120 (2026-12-21)',
 
   port: Number(process.env.PORT || 3010),
   serviceApiKey: process.env.SERVICE_API_KEY || '',

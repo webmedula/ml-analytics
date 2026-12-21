@@ -21,7 +21,7 @@ describe('normalizarProduto', () => {
   it('le o custo de qualquer um dos nomes que o Tiny usa', () => {
     expect(normalizarProduto({ sku: 'A', precoCusto: 12.5 }).custo).toBe(12.5);
     expect(normalizarProduto({ sku: 'A', preco_custo: 12.5 }).custo).toBe(12.5);
-    expect(normalizarProduto({ sku: 'A', precoCustoMedio: 9.9 }).custo).toBe(9.9);
+    expect(normalizarProduto({ sku: 'A', precoCustoMedio: 9.9 }).custo).toBeNull(); // v120: custo medio nao conta
     expect(normalizarProduto({ sku: 'A', custo: 7 }).custo).toBe(7);
   });
 
@@ -35,9 +35,9 @@ describe('normalizarProduto', () => {
     expect(normalizarProduto({ sku: 'A', precoCusto: 'abc' }).custo).toBeNull();
   });
 
-  it('v105: prefere o custo medio sobre o precoCusto quando os dois existem; sem medio, usa o precoCusto', () => {
-    expect(normalizarProduto({ sku: 'A', precoCusto: 10, precoCustoMedio: 8 }).custo).toBe(8);
-    expect(normalizarProduto({ sku: 'A', precoCusto: 10, precoCustoMedio: 0 }).custo).toBe(10);
+  it('v120: usa so o precoCusto; o custo medio nao entra no custo da margem', () => {
+    expect(normalizarProduto({ sku: 'A', precoCusto: 10, precoCustoMedio: 8 }).custo).toBe(10);
+    expect(normalizarProduto({ sku: 'A', precoCusto: 0, precoCustoMedio: 8 }).custo).toBeNull();
   });
 
   it('desembrulha o produto quando vem aninhado', () => {
@@ -87,10 +87,10 @@ describe('procurarCamposDeCusto', () => {
 });
 
 describe('normalizarProduto v50: os dois custos e o tipo separados', () => {
-  it('devolve preco de custo, custo medio e tipo; a margem usa o custo medio (v105)', () => {
+  it('devolve preco de custo, custo medio e tipo; a margem usa so o preco de custo (v120)', () => {
     const p = normalizarProduto({ sku: 'A', tipo: 'k', precos: { precoCusto: '10,50', precoCustoMedio: 12 } });
-    expect(p).toMatchObject({ custo: 12, custoPreco: 10.5, custoMedio: 12, tipo: 'K' });
-    expect(normalizarProduto({ sku: 'B', precoCustoMedio: 9 })).toMatchObject({ custo: 9, custoPreco: null, custoMedio: 9, tipo: null });
+    expect(p).toMatchObject({ custo: 10.5, custoPreco: 10.5, custoMedio: 12, tipo: 'K' });
+    expect(normalizarProduto({ sku: 'B', precoCustoMedio: 9 })).toMatchObject({ custo: null, custoPreco: null, custoMedio: 9, tipo: null });
   });
 });
 
