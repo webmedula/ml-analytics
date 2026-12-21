@@ -432,6 +432,10 @@ export function escolherSaidas(linhas: Linha[], r: RegrasAuto, agoraMs: number, 
     porItem.get(l.itemId)!.push(l);
   }
   for (const ls of porItem.values()) {
+    // v121 (pedido do vendedor, 2026-12-21): relampago nunca substitui nada. Enquanto o anuncio tem
+    // relampago ativa, programada ou aderida nesta rodada, a rodada nao sai de nenhuma promocao dele:
+    // a relampago dura poucas horas e sempre fica junto com as outras.
+    if (ls.some((l) => ehRelampago(l.tipo) && (l.situacao === 'ativa' || l.situacao === 'programada' || novas.has(chaveDaPromocao(l.itemId, l))))) continue;
     const ativa = ls.find((l) => l.situacao === 'ativa' && !ehRelampago(l.tipo));
     if (!ativa || ativa.voceRecebe == null || evitar.has(chaveDaPromocao(ativa.itemId, ativa))) continue;
     if (!ativa.promocaoId && !ativa.ofertaId) continue;

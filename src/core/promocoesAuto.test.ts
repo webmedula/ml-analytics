@@ -104,7 +104,7 @@ describe('v114: sair da promocao anterior', () => {
   const r = { ...REGRAS_PADRAO, ligado: true };
 
   it('sai da ativa quando ja esta numa programada que paga mais, ja comecou e vai ate depois', () => {
-    const s = escolherSaidas([ativa, prog, relam], r, agora);
+    const s = escolherSaidas([ativa, prog], r, agora);
     expect(s.map((x) => x.linha.promocaoId)).toEqual(['P-A']);
     expect(s[0].motivo).toMatch(/R\$ 1,60 a mais/);
   });
@@ -113,6 +113,13 @@ describe('v114: sair da promocao anterior', () => {
     expect(escolherSaidas([ativa, { ...prog, fim: '2026-12-31T00:00:00Z' }], r, agora)).toHaveLength(0);
     expect(escolherSaidas([ativa, { ...prog, voceRecebe: 166.9 }], r, agora)).toHaveLength(0);
     expect(escolherSaidas([ativa, prog], { ...r, sairDaAnterior: false }, agora)).toHaveLength(0);
+  });
+  it('v121: com relampago ativa, programada ou aderida agora, nao sai de nenhuma', () => {
+    expect(escolherSaidas([ativa, prog, relam], r, agora)).toHaveLength(0);
+    const relAgora = { ...relam, situacao: 'proposta' };
+    expect(escolherSaidas([ativa, prog, relAgora], r, agora)).toHaveLength(1);
+    expect(escolherSaidas([ativa, prog, relAgora], r, agora, [relAgora])).toHaveLength(0);
+    expect(escolherSaidas([ativa, prog, { ...relam, situacao: 'ativa' }], r, agora)).toHaveLength(0);
   });
   it('relampago nunca tira a anterior, e ativa relampago nunca sai', () => {
     expect(escolherSaidas([ativa, relam], r, agora)).toHaveLength(0);
