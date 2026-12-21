@@ -12,6 +12,8 @@ import { getMargem, obterSkusDosAnuncios, reaplicarVinculos, refreshMargem } fro
 import { importarPlanilhaAnuncios, obterMotivos, obterVinculos, statusVinculos } from '../core/vinculosTiny';
 import { amostraAnunciosTiny } from '../tiny/tinyClient';
 import { freteNoEnvioDoComprador } from '../core/freteVendedor';
+import { obterUltimos, statusUltimos } from '../core/ultimoCusto';
+import { listarCustosDoProduto, ultimoPrecoDeCusto } from '../tiny/tinyClient';
 import { enviosDoAnuncio, vendasPorPrecoPago } from '../db/banco';
 import { getItemsAttributes, getShipmentCost, getShipmentCostsRaw } from '../ml/mlClient';
 import { obterDiagnostico, remontarComCustosManuais } from '../core/diagnosticoCustos';
@@ -480,6 +482,17 @@ export async function catalogRoutes(app: FastifyInstance): Promise<void> {
       reply.code(400);
       return { mensagem: err?.message || 'Nao foi possivel ler a planilha.' };
     }
+  });
+
+  // v122: ultimo preco de custo do historico do Tiny para um SKU (conferir contra a aba "custos" do cadastro)
+  app.get('/debug/tiny-custos', async (req, reply) => {
+    const { sku } = req.query as { sku?: string };
+    const k = chaveDoSku(sku);
+    if (!k) { reply.code(400); return { mensagem: 'Informe ?sku=...' }; }
+    const achado = await procurarSkuNoTiny(k).catch((e: any) => ({ erro: e?.message || String(e) }));
+    const id = (achado as any)?.id ?? obterUltimos()[k]?.produtoId ?? null;
+    const historico = id ? await listarCustosDoProduto(id).catch((e: any) => ({ erro: e?.message || String(e), status: e?.status ?? null })) : null;
+    return { sku: k, produtoId: id, noCadastro: achado, historicoDoTiny: historico, ultimoLido: historico ? ultimoPrecoDeCusto(historico) : null, guardado: obterUltimos()[k] ?? null, status: statusUltimos() };
   });
 
   // v103: vendas do anuncio por preco pago (30 dias), para conferir a coluna Promocoes 30d

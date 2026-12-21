@@ -32,7 +32,7 @@ const backupKeyEnv = envDeUmDestes(['BACKUP_API_KEY', 'BACKUP_PANEL_API_KEY', 'P
 
 export const config = {
   /** Versao — atualize a cada release. Exibida no cabecalho e em /health, sempre vinda do SERVIDOR. */
-  appVersion: 'analytics v121 (2026-12-21)',
+  appVersion: 'analytics v122 (2026-12-21)',
 
   port: Number(process.env.PORT || 3010),
   serviceApiKey: process.env.SERVICE_API_KEY || '',
@@ -222,6 +222,7 @@ export const config = {
   historyDir: path.join(dataDir, 'history'),
   tinyTokenStorePath: path.join(dataDir, 'tiny-token.json'),
   custosCachePath: path.join(dataDir, 'custos.json'),
+  ultimosCustosPath: path.join(dataDir, 'custos-ultimos.json'),
   comprasCachePath: path.join(dataDir, 'compras.json'),
   /** v57: fotos semanais do mercado (mais vendidos + tendencias das categorias da MCS). */
   mercadoFotosPath: path.join(dataDir, 'mercado-fotos.json'),

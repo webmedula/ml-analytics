@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { config } from '../config';
 import { logger } from '../logger';
 import { listarProdutos } from '../tiny/tinyClient';
+import { agendarUltimosCustos, aplicarUltimos } from './ultimoCusto';
 
 /**
  * CUSTO POR SKU, vindo do Tiny.
@@ -88,6 +89,8 @@ export async function atualizarCustos(limite = 5000): Promise<CacheCustos> {
   };
   cache = novo;
   salvar(novo);
+  // v122: o ultimo preco de custo do historico de cada produto (segundo plano) passa na frente do cadastro
+  agendarUltimosCustos(produtos, chaveSku);
 
   logger.info(`[CUSTOS] ${produtos.length} produto(s) do Tiny; ${Object.keys(custos).length} com custo.`);
   return novo;
@@ -95,6 +98,15 @@ export async function atualizarCustos(limite = 5000): Promise<CacheCustos> {
 
 /** Cache de custos, atualizando quando vencido. `forcar` ignora a validade. */
 export async function obterCustos(forcar = false): Promise<CacheCustos> {
+  return comUltimos(await obterCustosDoCadastro(forcar));
+}
+
+/** v122: o custo do cadastro com o ultimo preco de custo do historico por cima. */
+function comUltimos(c: CacheCustos): CacheCustos {
+  return { ...c, ...aplicarUltimos(c.custos, c.semCusto) };
+}
+
+async function obterCustosDoCadastro(forcar: boolean): Promise<CacheCustos> {
   const atual = carregar();
   if (!forcar && !vencido(atual)) return atual!;
   try {

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { obterUltimos } from './ultimoCusto';
 import { config } from '../config';
 import { logger } from '../logger';
 import {
@@ -328,11 +329,13 @@ async function coletar(): Promise<DadosCompras> {
   const lista = await listarProdutos(config.comprasMaxProdutos);
   const produtos: Record<string, ProdutoColetado> = {};
   const porChave = new Map<string, ProdutoNormalizado>();
+  const ultimos = obterUltimos();
   for (const p of lista) {
     const k = chaveSku(p.sku);
     if (!k || porChave.has(k)) continue;
     porChave.set(k, p);
-    produtos[k] = { descricao: p.descricao || '', custo: p.custo, tipo: p.tipo ?? null };
+    // v122: o ultimo preco de custo do historico do Tiny vale mais que o do cadastro
+    produtos[k] = { descricao: p.descricao || '', custo: ultimos[k]?.custo ?? p.custo, tipo: p.tipo ?? null };
   }
 
   // vendas mes a mes, pelo backup
