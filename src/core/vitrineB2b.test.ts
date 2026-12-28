@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entradasDoAnuncio, entradasPorVinculo, juntarComVinculos, juntarPorSku, precisaReler, skuDoUserProduct, skuDoVinculo } from './vitrineB2b';
+import { embalagemDe, entradasDoAnuncio, entradasPorVinculo, juntarComVinculos, juntarPorSku, precisaReler, skuDoUserProduct, skuDoVinculo } from './vitrineB2b';
 
 const fotos = [
   { id: 'A', secure_url: 'https://http2.mlstatic.com/a.jpg' },
@@ -142,5 +142,58 @@ describe('v119: SKU no produto do vendedor (user product)', () => {
     expect(skuDoUserProduct({ seller_custom_field: 'B2' })).toBe('B2');
     expect(skuDoUserProduct({ attributes: [] })).toBeNull();
     expect(skuDoUserProduct(null)).toBeNull();
+  });
+});
+
+describe('embalagemDe (v123)', () => {
+  it('atributos SELLER_PACKAGE_* com unidade em texto e em value_struct', () => {
+    expect(
+      embalagemDe({
+        attributes: [
+          { id: 'SELLER_PACKAGE_WEIGHT', value_name: '850 g' },
+          { id: 'SELLER_PACKAGE_HEIGHT', value_struct: { number: 12, unit: 'cm' } },
+          { id: 'SELLER_PACKAGE_WIDTH', value_name: '15,5 cm' },
+          { id: 'SELLER_PACKAGE_LENGTH', value_name: '300 mm' },
+        ],
+      }),
+    ).toEqual({ pesoKg: 0.85, alturaCm: 12, larguraCm: 15.5, comprimentoCm: 30 });
+  });
+
+  it('peso em kg e atributo da variacao vale mais que o do anuncio', () => {
+    const r = embalagemDe(
+      { attributes: [{ id: 'SELLER_PACKAGE_WEIGHT', value_name: '2 kg' }] },
+      { attributes: [{ id: 'SELLER_PACKAGE_WEIGHT', value_name: '1.2 kg' }] },
+    );
+    expect(r).toEqual({ pesoKg: 1.2, alturaCm: null, larguraCm: null, comprimentoCm: null });
+  });
+
+  it('completa o que falta com shipping.dimensions (cm e gramas)', () => {
+    expect(
+      embalagemDe({ attributes: [{ id: 'SELLER_PACKAGE_WEIGHT', value_name: '400 g' }], shipping: { dimensions: '10x20x30,500' } }),
+    ).toEqual({ pesoKg: 0.4, alturaCm: 10, larguraCm: 20, comprimentoCm: 30 });
+  });
+
+  it('sem nada: null, e a entrada do anuncio nao ganha o campo', () => {
+    expect(embalagemDe({ attributes: [] })).toBeNull();
+    const r = entradasDoAnuncio({ id: 'MLB9', title: 'X', attributes: [{ id: 'SELLER_SKU', value_name: 'X1' }] }, null);
+    expect(r[0].embalagem).toBeUndefined();
+  });
+
+  it('entrada do anuncio leva a embalagem', () => {
+    const r = entradasDoAnuncio(
+      { id: 'MLB9', title: 'X', attributes: [{ id: 'SELLER_SKU', value_name: 'X1' }], shipping: { dimensions: '5x5x5,250' } },
+      null,
+    );
+    expect(r[0].embalagem).toEqual({ pesoKg: 0.25, alturaCm: 5, larguraCm: 5, comprimentoCm: 5 });
+  });
+
+  it('juntarPorSku guarda a embalagem de quem tem', () => {
+    const base = { itemId: 'A', titulo: '', categoria: null, variacao: null, preco: 10 };
+    const r = juntarPorSku([
+      { ...base, sku: 'S', fotos: ['https://a'] },
+      { ...base, itemId: 'B', sku: 'S', fotos: [], embalagem: { pesoKg: 1, alturaCm: null, larguraCm: null, comprimentoCm: null } },
+    ]);
+    expect(r[0].itemId).toBe('A');
+    expect(r[0].embalagem?.pesoKg).toBe(1);
   });
 });
