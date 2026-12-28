@@ -23,9 +23,19 @@ export interface AnuncioParaVitrine {
   preco: number | null;
   /** v110: 'vinculo' quando o SKU e o do produto ligado ao anuncio no Tiny (o SKU do anuncio e outro ou esta vazio). */
   origem?: 'vinculo';
+  /** v123: peso (kg) e medidas (cm) da embalagem informados no anuncio. So vem quando o anuncio tem algum deles. */
+  embalagem?: EmbalagemDoAnuncio;
 }
 
-const CAMPOS = ['id', 'title', 'status', 'category_id', 'pictures', 'attributes', 'seller_custom_field', 'variations', 'price'];
+/** v123: medidas que o Mercado Livre usa no frete do anuncio. null = o anuncio nao informa. */
+export interface EmbalagemDoAnuncio {
+  pesoKg: number | null;
+  alturaCm: number | null;
+  larguraCm: number | null;
+  comprimentoCm: number | null;
+}
+
+const CAMPOS = ['id', 'title', 'status', 'category_id', 'pictures', 'attributes', 'seller_custom_field', 'variations', 'price', 'shipping'];
 const MAX_FOTOS = 8;
 
 function texto(v: unknown): string | null {
@@ -42,6 +52,63 @@ function skuDe(alvo: any): string | null {
   const lista = Array.isArray(alvo?.attributes) ? alvo.attributes : [];
   const a = lista.find((x: any) => x?.id === 'SELLER_SKU');
   return texto(a?.value_name ?? a?.values?.[0]?.name) ?? texto(alvo?.seller_custom_field);
+}
+
+const FATOR_PESO: Record<string, number> = { g: 0.001, gr: 0.001, kg: 1, mg: 0.000001, lb: 0.453592, oz: 0.0283495 };
+const FATOR_MEDIDA: Record<string, number> = { cm: 1, mm: 0.1, m: 100, in: 2.54, '"': 2.54 };
+
+/** "500 g", "1,2 kg", {number: 10, unit: 'cm'} -> numero na unidade pedida (kg ou cm). Funcao pura. */
+export function valorComUnidade(attr: any, fatores: Record<string, number>, unidadePadrao: string): number | null {
+  if (!attr) return null;
+  let numero: number | null = null;
+  let unidade: string | null = null;
+  const vs = attr.value_struct ?? attr.values?.[0]?.struct;
+  if (vs && typeof vs === 'object' && Number.isFinite(Number(vs.number))) {
+    numero = Number(vs.number);
+    unidade = texto(vs.unit);
+  } else {
+    const m = String(attr.value_name ?? attr.values?.[0]?.name ?? '').trim().match(/^(\d+(?:[.,]\d+)?)\s*([a-zA-Z"]*)$/);
+    if (m) {
+      numero = Number(m[1].replace(',', '.'));
+      unidade = m[2] || null;
+    }
+  }
+  if (numero == null || !Number.isFinite(numero) || numero <= 0) return null;
+  const fator = fatores[(unidade ?? unidadePadrao).toLowerCase()];
+  if (fator == null) return null;
+  return Math.round(numero * fator * 1000) / 1000;
+}
+
+/**
+ * v123: peso e medidas da embalagem do anuncio. Vale primeiro o que o vendedor informou nos atributos
+ * SELLER_PACKAGE_* (da variacao, depois do anuncio); o que faltar sai de shipping.dimensions
+ * ("AxLxC,peso" em cm e gramas). Funcao pura.
+ */
+export function embalagemDe(item: any, variacao?: any): EmbalagemDoAnuncio | null {
+  const listas = [variacao?.attributes, item?.attributes].filter(Array.isArray) as any[][];
+  const attr = (id: string) => {
+    for (const l of listas) {
+      const a = l.find((x: any) => x?.id === id);
+      if (a) return a;
+    }
+    return null;
+  };
+  const e: EmbalagemDoAnuncio = {
+    pesoKg: valorComUnidade(attr('SELLER_PACKAGE_WEIGHT'), FATOR_PESO, 'g'),
+    alturaCm: valorComUnidade(attr('SELLER_PACKAGE_HEIGHT'), FATOR_MEDIDA, 'cm'),
+    larguraCm: valorComUnidade(attr('SELLER_PACKAGE_WIDTH'), FATOR_MEDIDA, 'cm'),
+    comprimentoCm: valorComUnidade(attr('SELLER_PACKAGE_LENGTH'), FATOR_MEDIDA, 'cm'),
+  };
+  const dims = texto(item?.shipping?.dimensions);
+  const m = dims?.match(/^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?),(\d+(?:\.\d+)?)$/i);
+  if (m) {
+    const [a, l, c, g] = m.slice(1).map(Number);
+    if (e.alturaCm == null && a > 0) e.alturaCm = a;
+    if (e.larguraCm == null && l > 0) e.larguraCm = l;
+    if (e.comprimentoCm == null && c > 0) e.comprimentoCm = c;
+    if (e.pesoKg == null && g > 0) e.pesoKg = Math.round(g) / 1000;
+  }
+  return Object.values(e).some((v) => v != null) ? e : null;
 }
 
 function urlDaFoto(f: any): string | null {
@@ -66,12 +133,13 @@ export function entradasDoAnuncio(item: any, categoria: string | null): AnuncioP
   const out: AnuncioParaVitrine[] = [];
   const vistos = new Set<string>();
   const precoDoItem = precoDe(item?.price);
-  const guardar = (sku: string | null, fotos: string[], variacao: string | null, preco: number | null = precoDoItem) => {
+  const guardar = (sku: string | null, fotos: string[], variacao: string | null, preco: number | null = precoDoItem, v?: any) => {
     if (!sku) return;
     const chave = sku.toUpperCase();
     if (vistos.has(chave)) return;
     vistos.add(chave);
-    out.push({ sku, itemId, titulo, categoria, fotos, variacao, preco });
+    const embalagem = embalagemDe(item, v);
+    out.push({ sku, itemId, titulo, categoria, fotos, variacao, preco, ...(embalagem ? { embalagem } : {}) });
   };
 
   guardar(skuDe(item), todas, null);
@@ -90,7 +158,7 @@ export function entradasDoAnuncio(item: any, categoria: string | null): AnuncioP
       })
       .filter(Boolean)
       .join(', ');
-    guardar(skuDe(v), daVariacao.length ? daVariacao : todas, combinacao || null, precoDe(v?.price) ?? precoDoItem);
+    guardar(skuDe(v), daVariacao.length ? daVariacao : todas, combinacao || null, precoDe(v?.price) ?? precoDoItem, v);
   }
 
   // Anuncio sem SKU proprio mas com variacoes: extrairSku ja cobre os formatos antigos.
@@ -129,10 +197,11 @@ export function entradasPorVinculo(item: any, categoria: string | null, vinculos
   const precoDoItem = precoDe(item?.price);
   const out: AnuncioParaVitrine[] = [];
   const vistos = new Set<string>();
-  const guardar = (sku: string | null, fotos: string[], variacao: string | null, preco: number | null) => {
+  const guardar = (sku: string | null, fotos: string[], variacao: string | null, preco: number | null, v?: any) => {
     if (!sku || vistos.has(sku.toUpperCase())) return;
     vistos.add(sku.toUpperCase());
-    out.push({ sku, itemId, titulo, categoria, fotos, variacao, preco, origem: 'vinculo' });
+    const embalagem = embalagemDe(item, v);
+    out.push({ sku, itemId, titulo, categoria, fotos, variacao, preco, origem: 'vinculo', ...(embalagem ? { embalagem } : {}) });
   };
   const variacoes: any[] = Array.isArray(item?.variations) ? item.variations : [];
   for (const v of variacoes) {
@@ -152,7 +221,7 @@ export function entradasPorVinculo(item: any, categoria: string | null, vinculos
       })
       .filter(Boolean)
       .join(', ');
-    guardar(sku, daVariacao.length ? daVariacao : todas, combinacao || null, precoDe(v?.price) ?? precoDoItem);
+    guardar(sku, daVariacao.length ? daVariacao : todas, combinacao || null, precoDe(v?.price) ?? precoDoItem, v);
   }
   // Vinculo do anuncio inteiro: so vale sozinho quando nao ha variacoes (com variacoes, cada uma tem o seu produto).
   if (!variacoes.length || !out.length) guardar(skuDoVinculo(vinculos[itemId]), todas, null, precoDoItem);
@@ -173,8 +242,13 @@ export function juntarPorSku(entradas: AnuncioParaVitrine[]): AnuncioParaVitrine
     const chave = e.sku.toUpperCase();
     const atual = porSku.get(chave);
     if (!atual) porSku.set(chave, e);
-    else if (e.fotos.length > atual.fotos.length) porSku.set(chave, { ...e, preco: e.preco ?? atual.preco });
-    else if (atual.preco == null && e.preco != null) porSku.set(chave, { ...atual, preco: e.preco });
+    else if (e.fotos.length > atual.fotos.length) porSku.set(chave, { ...e, preco: e.preco ?? atual.preco, ...(e.embalagem ?? atual.embalagem ? { embalagem: e.embalagem ?? atual.embalagem } : {}) });
+    else {
+      const junto = { ...atual };
+      if (atual.preco == null && e.preco != null) junto.preco = e.preco;
+      if (!atual.embalagem && e.embalagem) junto.embalagem = e.embalagem;
+      if (junto.preco !== atual.preco || junto.embalagem !== atual.embalagem) porSku.set(chave, junto);
+    }
   }
   return [...porSku.values()];
 }
@@ -266,6 +340,7 @@ async function completarVariacoes(corpos: any[]): Promise<number> {
           attributes: Array.isArray(completo.attributes) && completo.attributes.length ? completo.attributes : item.attributes,
           seller_custom_field: completo.seller_custom_field ?? item.seller_custom_field,
           pictures: Array.isArray(completo.pictures) && completo.pictures.length ? completo.pictures : item.pictures,
+          shipping: completo.shipping ?? item.shipping,
         };
         relidos++;
         // v119: ainda sem SKU e sem variacoes: procura no produto do vendedor (user product) do anuncio.
@@ -373,6 +448,9 @@ export async function raioXDoAnuncio(itemId: string): Promise<Record<string, unk
     status: item?.status ?? null,
     familia: item?.family_name ?? null,
     skuEncontrado: extrairSku(item).sku,
+    // v123: peso e medidas que o site usa no frete
+    embalagem: embalagemDe(item),
+    shippingDimensions: item?.shipping?.dimensions ?? null,
     seller_custom_field: item?.seller_custom_field ?? null,
     atributosDeCodigo: comSku(item?.attributes),
     variacoes: (Array.isArray(item?.variations) ? item.variations : []).map((v: any) => ({ id: v?.id, sku: skuDe(v), combinacao: (v?.attribute_combinations ?? []).map((c: any) => c?.value_name).join(', ') })),

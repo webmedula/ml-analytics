@@ -6,6 +6,7 @@ import { anunciosParaVitrine, descricaoDoAnuncio, raioXDoAnuncio } from '../core
  * - GET /api/vitrine-b2b/anuncios[?fresco=1]: uma entrada por SKU com fotos e arvore de categoria.
  * - GET /api/vitrine-b2b/descricao/:itemId: descricao em texto puro do anuncio.
  * - /debug/vitrine-b2b?key=: resumo (totais e 5 exemplos) para conferir no navegador.
+ * - v123: cada SKU traz `embalagem` (peso kg e medidas cm do anuncio) quando o anuncio informa.
  * - v119: /debug/vitrine-b2b/anuncio/:itemId?key=: onde o ML guarda (ou nao) o SKU de um anuncio.
  */
 export async function vitrineB2bRoutes(app: FastifyInstance): Promise<void> {
@@ -62,6 +63,10 @@ export async function vitrineB2bRoutes(app: FastifyInstance): Promise<void> {
         anunciosQueViraramProduto: new Set(r.itens.map((i) => i.itemId)).size,
         exemplosPeloVinculo: r.itens.filter((i) => i.origem === 'vinculo').slice(0, 5).map((i) => ({ sku: i.sku, itemId: i.itemId, titulo: i.titulo, preco: i.preco })),
         skusSemFoto: r.itens.filter((i) => !i.fotos.length).length,
+        // v123: peso e medidas da embalagem do anuncio (o site usa no frete do Melhor Envio)
+        skusComPesoDoAnuncio: r.itens.filter((i) => i.embalagem?.pesoKg != null).length,
+        skusComMedidasDoAnuncio: r.itens.filter((i) => i.embalagem?.alturaCm != null && i.embalagem?.larguraCm != null && i.embalagem?.comprimentoCm != null).length,
+        exemplosEmbalagem: r.itens.filter((i) => i.embalagem).slice(0, 5).map((i) => ({ sku: i.sku, itemId: i.itemId, embalagem: i.embalagem })),
         exemplos: r.itens.slice(0, 5),
       };
     } catch (err: any) {
